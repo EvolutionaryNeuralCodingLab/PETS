@@ -34,7 +34,38 @@ if str(REPO / "src") not in sys.path:
 from eye_tracking_system_tools.preprocessing.ellipse_fit import LsqEllipse  # noqa: E402
 
 
-def _fit_pupil(image_bgr: np.ndarray, *, dark_threshold: int = 40) -> dict:
+def _subpixel_boundary(gray: np.ndarray, component: np.ndarray, *, level: float, up: int = 8):
+    """Iso-contour of the anti-aliased pupil edge at ``level`` (grey value),
+    in continuous image coordinates (pixel i spans [i, i+1); the camera model's
+    principal point (cx, cy) is in the same convention).
+
+    The crop around the dark component is upsampled ``up``x bilinearly and
+    thresholded at ``level``; cv2.resize maps output index d to input index
+    (d + 0.5) / up - 0.5, so continuous = (d + 0.5) / up.
+    """
+    ys, xs = np.nonzero(component)
+    if xs.size == 0:
+        return None
+    pad = 3
+    x0, x1 = max(xs.min() - pad, 0), min(xs.max() + pad + 1, gray.shape[1])
+    y0, y1 = max(ys.min() - pad, 0), min(ys.max() + pad + 1, gray.shape[0])
+    crop = gray[y0:y1, x0:x1].astype(np.float32)
+    big = cv2.resize(crop, ((x1 - x0) * up, (y1 - y0) * up), interpolation=cv2.INTER_LINEAR)
+    mask = (big < level).astype(np.uint8) * 255
+    cnts, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+    if not cnts:
+        return None
+    c = max(cnts, key=cv2.contourArea).reshape(-1, 2).astype(float)
+    return np.column_stack([(c[:, 0] + 0.5) / up + x0, (c[:, 1] + 0.5) / up + y0])
+
+
+def _fit_pupil(
+    image_bgr: np.ndarray,
+    *,
+    dark_threshold: int = 40,
+    subpixel: bool = True,
+    subpixel_level: float = 100.0,
+) -> dict:
     """Threshold the black pupil on a light / grey background and fit an ellipse.
 
     ``dark_threshold`` should sit between the black pupil and the mid-grey mesh
@@ -80,7 +111,13 @@ def _fit_pupil(image_bgr: np.ndarray, *, dark_threshold: int = 40) -> dict:
             "r_phi": np.nan,
             "r_visible_frac": visible_frac,
         }
-    pts = contour.reshape(-1, 2).astype(float)
+    if subpixel:
+        pts = _subpixel_boundary(gray, component, level=subpixel_level)
+        if pts is None or pts.shape[0] < 20:
+            pts = contour.reshape(-1, 2).astype(float) + 0.5
+    else:
+        # Legacy: contour points are pixel indices of the outermost dark pixels.
+        pts = contour.reshape(-1, 2).astype(float)
     if pts.shape[0] > 2000:
         idx = np.linspace(0, pts.shape[0] - 1, 2000).astype(int)
         pts = pts[idx]
@@ -117,6 +154,7 @@ def fit_scenario(
     out_csv_name: str = "ground_truth.csv",
     eval_tag: str = "rendered",
     dark_threshold: int = 40,
+    subpixel: bool = True,
 ) -> Path:
     scenario_dir = Path(scenario_dir)
     meta = json.loads((scenario_dir / "scenario_render.json").read_text(encoding="utf-8"))
@@ -128,16 +166,30 @@ def fit_scenario(
     analytic_path = scenario_dir / "ground_truth_analytic.csv"
     analytic = pd.read_csv(analytic_path) if analytic_path.is_file() else None
 
-    rows = []
-    missing = 0
-    for i in range(n):
+    # Frames come from one lossless video (<frames_subdir>.mkv, the default
+    # render) or, for older runs, a folder of numbered PNGs.
+    video_path = scenario_dir / f"{frames_subdir}.mkv"
+    cap = cv2.VideoCapture(str(video_path)) if video_path.is_file() else None
+    if cap is not None and not cap.isOpened():
+        raise RuntimeError(f"cannot open {video_path}")
+
+    def _next_image(i: int):
+        if cap is not None:
+            ok, img = cap.read()
+            return img if ok else None
         candidates = [
             frames_dir / f"frame_{i:04d}.png",
             frames_dir / f"frame_{i:05d}.png",
             frames_dir / f"{i:04d}.png",
         ]
         path = next((p for p in candidates if p.is_file()), None)
-        if path is None:
+        return None if path is None else cv2.imread(str(path), cv2.IMREAD_COLOR)
+
+    rows = []
+    missing = 0
+    for i in range(n):
+        image = _next_image(i)
+        if image is None:
             missing += 1
             fit = {
                 "r_center_x": np.nan,
@@ -148,8 +200,7 @@ def fit_scenario(
                 "r_visible_frac": 0.0,
             }
         else:
-            image = cv2.imread(str(path), cv2.IMREAD_COLOR)
-            fit = _fit_pupil(image, dark_threshold=dark_threshold)
+            fit = _fit_pupil(image, dark_threshold=dark_threshold, subpixel=subpixel)
         row = {
             "frame": i,
             "x_angle": float(yaw[i]),
@@ -160,6 +211,8 @@ def fit_scenario(
         if (i + 1) % 500 == 0:
             print(f"  fitted {i + 1}/{n}")
 
+    if cap is not None:
+        cap.release()
     rendered = pd.DataFrame(rows)
     if analytic is not None:
         merged = rendered.copy()
@@ -199,6 +252,7 @@ def fit_scenario(
         "eval_tag": eval_tag,
         "fit_script": "render_and_fit.py",
         "dark_threshold": dark_threshold,
+        "subpixel_edge": subpixel,
         "pivot_cam_mm": meta.get("pivot_cam_mm"),
         "eye_geometry": {
             "pupil": {"radius_mm": meta.get("pupil_radius_mm", 1.5)},

@@ -68,7 +68,12 @@ def _geometry(side: str) -> dict:
     axis = (lens - fovea).normalized()
     pupil = _pupil(side, axis)
 
-    sclera_obj = bpy.data.objects.get(f"{side}_sclera_sphere")
+    # Blender may have renamed the sphere (e.g. "right_sclera_sphere.001").
+    sclera_obj = next(
+        (o for o in bpy.data.objects
+         if o.type == "MESH" and o.name.split(".")[0] == f"{side}_sclera_sphere"),
+        None,
+    )
     if sclera_obj is not None:
         sclera_radius = float(sum(sclera_obj.dimensions) / 6.0)  # diameter/2 average
     else:

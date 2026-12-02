@@ -3,7 +3,7 @@
 Run with Blender headless::
 
     /Applications/Blender.app/Contents/MacOS/Blender -b \\
-      --python development/eye_simulation/blender_build_annotation.py
+      --python physical_eye_simulation/blender_build_annotation.py
 
 Opens a scene with left and right eyes (decimated), movable empties for
 lens_centre, fovea_pit, eye_centre, pupil_disc, and a read-only sclera sphere.
@@ -20,10 +20,29 @@ from pathlib import Path
 import bpy
 from mathutils import Matrix, Vector
 
-REPO = Path(__file__).resolve().parents[2]
+REPO = Path(__file__).resolve().parents[1]
+if str(REPO) not in sys.path:
+    sys.path.insert(0, str(REPO))
+from physical_eye_simulation.mesh_frames import obj_yup_to_blender_zup  # noqa: E402
+
 CACHE = REPO / "development" / "eye_simulation" / "cache"
 OUT = REPO / "development" / "eye_simulation" / "annotations" / "pogona_eye_annotations.blend"
 README = REPO / "development" / "eye_simulation" / "annotations" / "README.md"
+
+
+def _guesses_in_blender_frame(guesses: dict) -> dict:
+    """Prep guesses are computed on raw OBJ vertices (Y-up); the imported mesh
+    and the empties live in Blender's Z-up frame. Convert every point and
+    direction the scene uses."""
+    g = json.loads(json.dumps(guesses))  # deep copy
+    conv = lambda v: [float(x) for x in obj_yup_to_blender_zup(v)]  # noqa: E731
+    g["eye_centre_mm"] = conv(g["eye_centre_mm"])
+    g["lens"]["centre_mm"] = conv(g["lens"]["centre_mm"])
+    g["fovea"]["point_mm"] = conv(g["fovea"]["point_mm"])
+    g["sclera_sphere"]["centre_mm"] = conv(g["sclera_sphere"]["centre_mm"])
+    g["pupil"]["centre_mm"] = conv(g["pupil"]["centre_mm"])
+    g["optical_axis_from_fovea_to_lens"] = conv(g["optical_axis_from_fovea_to_lens"])
+    return g
 
 
 def _clear_scene() -> None:
@@ -136,7 +155,7 @@ def _emit_material(name: str, color, strength: float = 1.0) -> bpy.types.Materia
 
 def _build_eye(side: str, prep: dict) -> None:
     col = _collection(f"{side}_eye")
-    g = prep["guesses"]
+    g = _guesses_in_blender_frame(prep["guesses"])
     obj_path = Path(prep["decimated"]["obj"])
     mesh_obj = _import_obj(obj_path, f"{side}_mesh")
     mesh_obj.data.materials.append(_emit_material(f"{side}_mesh_mat", (0.55, 0.55, 0.6), 0.4))

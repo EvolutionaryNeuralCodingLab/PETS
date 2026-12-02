@@ -9,10 +9,10 @@
   "sclera_sphere": {
     "centre_mm": [
       -18.36485481262207,
-      -9.921473503112793,
-      10.13150405883789
+      -10.13150405883789,
+      -9.921473503112793
     ],
-    "radius_mm": 5.8987414813108625
+    "radius_mm": 5.898741086324056
   },
   "lens_centre_mm": [
     -22.266481399536133,
@@ -51,8 +51,8 @@
     ],
     "sclera_sphere_centre": [
       -18.36485481262207,
-      -9.921473503112793,
-      10.13150405883789
+      -10.13150405883789,
+      -9.921473503112793
     ],
     "lens_centre": [
       -22.266481399536133,
@@ -60,5 +60,5 @@
       -9.671082496643066
     ]
   },
-  "notes": "Pogona MRI landmarks (mm); absolute source paths stripped for the public package."
+  "notes": "Pogona MRI landmarks (mm); absolute source paths stripped for the public package. Sclera sphere centre corrected 2026-11-30 (was in the raw OBJ Y-up frame; see mesh_frames.py)."
 }

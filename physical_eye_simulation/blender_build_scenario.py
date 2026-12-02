@@ -4,7 +4,7 @@ Eye geometry is transformed into the camera frame once, then parented to a
 pivot empty at the rotation centre. Keyframes rotate that empty through the
 yaw/pitch grid. Run with Blender headless::
 
-    Blender -b --python development/eye_simulation/blender_build_scenario.py -- \\
+    Blender -b --python physical_eye_simulation/blender_build_scenario.py -- \\
       --side right --pivot eye_centre --distance 13 --step 2
 """
 
@@ -21,7 +21,13 @@ import numpy as np
 from mathutils import Matrix, Quaternion, Vector
 
 REPO = Path(__file__).resolve().parents[1]
-CACHE = REPO / "outputs" / "physical_eye_simulation_runs" / "cache"
+if str(REPO) not in sys.path:
+    sys.path.insert(0, str(REPO))
+from physical_eye_simulation.mesh_frames import obj_yup_to_blender_zup  # noqa: E402
+
+# The decimated MRI meshes stay local (not in git); this is where the prep step
+# writes them. Override with --cache-dir.
+CACHE = REPO / "development" / "eye_simulation" / "cache"
 ANNOT = REPO / "physical_eye_simulation" / "geometry"
 OUT_ROOT = REPO / "outputs" / "physical_eye_simulation_runs"
 
@@ -47,6 +53,14 @@ def _parse_args(argv: list[str]) -> argparse.Namespace:
     p.add_argument("--distance", type=float, default=13.0)
     p.add_argument("--step", type=float, default=2.0)
     p.add_argument("--span", type=float, default=60.0)
+    p.add_argument("--cache-dir", type=str, default=str(CACHE),
+                   help="Folder with <side>_eye_decimated.obj")
+    p.add_argument("--aperture-scale", type=float, default=1.05,
+                   help="clear mesh in front of the pupil out to this x pupil radius (0 = off)")
+    p.add_argument("--aperture-depth-mm", type=float, default=0.05,
+                   help="also clear this far behind the pupil plane")
+    p.add_argument("--geometry-dir", type=str, default=str(ANNOT),
+                   help="Folder with eye_geometry_<side>.json")
     p.add_argument(
         "--out-root",
         type=str,
@@ -116,7 +130,8 @@ def _load_obj_verts_faces(path: Path) -> tuple[np.ndarray, np.ndarray]:
         elif line.startswith("f "):
             idx = [int(p.split("/")[0]) - 1 for p in line.split()[1:4]]
             faces.append(idx)
-    return np.asarray(verts, float), np.asarray(faces, int)
+    # OBJ is Y-up; the landmarks live in Blender's imported Z-up frame.
+    return obj_yup_to_blender_zup(np.asarray(verts, float)), np.asarray(faces, int)
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -136,7 +151,7 @@ def main(argv: list[str] | None = None) -> None:
     if hasattr(scene.eevee, "taa_render_samples"):
         scene.eevee.taa_render_samples = 8
 
-    geom = json.loads((ANNOT / f"eye_geometry_{args.side}.json").read_text(encoding="utf-8"))
+    geom = json.loads((Path(args.geometry_dir) / f"eye_geometry_{args.side}.json").read_text(encoding="utf-8"))
     pupil = geom["pupil"]
     optical_axis = np.asarray(geom["optical_axis_from_fovea_to_lens"], float)
     r_align = _align_np(optical_axis)
@@ -188,9 +203,22 @@ def main(argv: list[str] | None = None) -> None:
     bpy.context.collection.objects.link(pivot)
 
     # Mesh: rewrite vertices into pivot-local camera coordinates (metres).
-    obj_path = CACHE / f"{args.side}_eye_decimated.obj"
+    obj_path = Path(args.cache_dir) / f"{args.side}_eye_decimated.obj"
     verts_mri, faces = _load_obj_verts_faces(obj_path)
     verts_cam_m = to_cam_m(verts_mri)
+    # Clear the pupil aperture: in front of the pupil the eye is transparent
+    # cornea, but MRI voxel noise at the lens opening can sit there and speckle
+    # the rendered pupil. Drop faces whose centroid is within
+    # aperture_scale * pupil radius of the optical axis and in front of the
+    # pupil plane (camera at the origin, pupil at z = distance).
+    if args.aperture_scale > 0:
+        r_ap = args.aperture_scale * float(geom["pupil"]["radius_mm"]) * MM
+        cent = verts_cam_m[faces].mean(axis=1)
+        in_front = cent[:, 2] < pupil_cam_m[2] + args.aperture_depth_mm * MM
+        on_axis = np.hypot(cent[:, 0], cent[:, 1]) < r_ap
+        drop = in_front & on_axis
+        faces = faces[~drop]
+        print(f"aperture: removed {int(drop.sum())} of {len(drop)} mesh faces in front of the pupil")
     verts_local = verts_cam_m - pivot_cam_m
     mesh_data = bpy.data.meshes.new(f"{args.side}_mesh")
     mesh_data.from_pydata(verts_local.tolist(), [], faces.tolist())

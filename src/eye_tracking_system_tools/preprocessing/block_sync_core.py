@@ -497,6 +497,33 @@ def _get_led_on_edge_oe_samples(block, fs: float) -> np.ndarray:
     return np.array(on_edge_samples, dtype=np.int64)
 
 
+def led_blink_windows_from_oe_events(oe_events, fs: float, max_blink_s: float = 1.0):
+    """
+    Return ``(off_samples, on_samples)``: OE sample of each LED blink's start (lights OFF) and end
+    (lights back ON), found by interval only, like ``_get_led_on_edge_oe_samples``.
+
+    The LED is on for ~60 s and off for ~32-34 ms. Whatever the wiring polarity, a blink is two
+    consecutive LED_driver edges less than ``max_blink_s`` apart: the first is OFF, the second ON.
+    (On rigs where the line is high while the LEDs are on, OFF is the falling edge, i.e.
+    ``LED_driver_fall``; the ``LED_driver`` column holds rising edges.)
+
+    Without a ``LED_driver_fall`` column the polarity cannot be read; the rising edges are
+    returned as ``off_samples`` (the old behaviour) and ``on_samples`` is empty.
+    """
+    empty = np.array([], dtype=np.int64)
+    if oe_events is None or "LED_driver" not in getattr(oe_events, "columns", []):
+        return empty, empty
+    rise = oe_events["LED_driver"].dropna().astype(np.int64).to_numpy()
+    if "LED_driver_fall" not in oe_events.columns:
+        return np.sort(rise), empty
+    fall = oe_events["LED_driver_fall"].dropna().astype(np.int64).to_numpy()
+    samples = np.sort(np.concatenate([rise, fall]))
+    if len(samples) < 2:
+        return empty, empty
+    short = np.flatnonzero(np.diff(samples) < int(max_blink_s * fs))
+    return samples[short], samples[short + 1]
+
+
 def _get_led_off_oe_samples(block, fs: float, on_samples: np.ndarray) -> np.ndarray:
     """
     Return OE sample of LED-OFF (start of blink) for each LED ON.

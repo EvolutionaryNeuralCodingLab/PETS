@@ -1716,7 +1716,13 @@ class SyncTab(BaseTab):
 
     @staticmethod
     def _led_samples_from_blocksync(blocksync: BlockSync):
+        """OE samples of LED OFF (start of each blink), found by interval, not by rise/fall."""
+        from eye_tracking_system_tools.preprocessing.block_sync_core import (
+            led_blink_windows_from_oe_events,
+        )
+
         oe = getattr(blocksync, "oe_events", None)
         if oe is None or "LED_driver" not in oe.columns:
             return None
-        return oe["LED_driver"].dropna().to_numpy(dtype=float)
+        off, _on = led_blink_windows_from_oe_events(oe, float(blocksync.sample_rate))
+        return off.astype(float)

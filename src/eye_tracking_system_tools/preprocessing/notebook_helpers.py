@@ -58,6 +58,7 @@ from eye_tracking_system_tools.preprocessing.block_sync_core import (
     describe_eye_tick,
     shift_eye_df_by_index,
     build_arena_grid_df,
+    led_blink_windows_from_oe_events,
     ArenaGridInfo,
     _infer_ttl_fps,
     _build_arena_grid,
@@ -149,19 +150,33 @@ def plot_simple_sync_bokeh(
     p.legend.click_policy = "hide"
 
     if show_led and ("LED_driver" in getattr(block, "oe_events", {}).columns):
-        led = block.oe_events["LED_driver"].dropna().astype(int).to_numpy()
-        if led.size:
-            led_s = led / fs
-            for x in led_s:
+        # Green line = LED OFF (start of each blink); light green band = until the LEDs are back on.
+        # Found by interval, not by rise/fall (the LED_driver column holds rising edges, which on
+        # rigs where the line is high while the LEDs are on mark the END of the blink).
+        from bokeh.models import BoxAnnotation
+
+        off, on = led_blink_windows_from_oe_events(block.oe_events, fs)
+        for k, s_off in enumerate(off):
+            x_off = float(s_off) / fs
+            if k < len(on):
                 p.add_layout(
-                    Span(
-                        location=float(x),
-                        dimension="height",
-                        line_color="#2ca02c",
-                        line_alpha=0.5,
-                        line_width=1.5,
+                    BoxAnnotation(
+                        left=x_off,
+                        right=float(on[k]) / fs,
+                        fill_color="#2ca02c",
+                        fill_alpha=0.15,
+                        line_alpha=0,
                     )
                 )
+            p.add_layout(
+                Span(
+                    location=x_off,
+                    dimension="height",
+                    line_color="#2ca02c",
+                    line_alpha=0.5,
+                    line_width=1.5,
+                )
+            )
 
     sL = Slider(
         title="Left Eye Shift (indices)",

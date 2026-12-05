@@ -8,17 +8,45 @@ Does not touch the preprocessing GUI or other branches.
 
 ```bash
 python pipelines/saccade_lfp_average/saccade_lfp_gui.py
+# or prefilled and started:
+python pipelines/saccade_lfp_average/saccade_lfp_gui.py \
+  --experiment-path /Volumes/Data/Nimrod/experiments --animal PV_210 --blocks 013 --run
 ```
 
-1. Choose **experiment folder** and **animal** — type paths directly or use **Browse…**.
-2. Choose **analysis folder** (type or browse); exports go under `{analysis}/{YYYY-MM-DD}/`.
-3. Enter an optional **plot label** (appended to the PDF filename).
-4. Click **Scan blocks**, select blocks, enter HS channels and optional query.
-5. Adjust parameters, then **Refresh plot**.
-6. Toggle trace groups instantly without recomputing (Concurrent, Monocular, Left, Right, All).
-7. **Export PDFs** — if the filename already exists in today's folder, a `_2`, `_3`, … suffix is added and you get a warning (no overwrite).
+1. **Data**: experiment folder and animal; blocks are listed with whether they have a saccade
+   table from the preprocessing GUI (and whether that table is older than the block's sync).
+2. **Saccades**: source is the preprocessing GUI's table by default
+   (`analysis/saccades/saccade_events.csv`); velocity / legacy detection are still available and
+   show their own settings. Optional pandas filter.
+3. **LFP**: channels (`all`, `1-8`, `3,5`), ± window, LFP rate (trials are zero-phase low-passed
+   and decimated, default 1 kHz), per-trial baseline subtraction (default −300..−100 ms) and the
+   noise filter. *Apply baseline / noise* re-averages cached trials without re-reading.
+4. **Run**: progress bar per channel. Each saccade's snippet is read once per channel and shared by
+   all trace groups.
+5. **Traces**: toggles redraw instantly; each shows its trial count.
+6. **Figure and export**: a grid of panels (columns auto or set), optional shared y axis, more style
+   options folded away. Export writes the PDF, a legend PDF and the events CSV (with group columns)
+   under `{experiment}/_saccade_lfp_analysis/{animal}/{YYYY-MM-DD}/`, never overwriting.
 
-Embedded preview includes pan/zoom toolbar. Each panel legend shows **n** per trace (e.g. `Concurrent (n=132)`).
+## Trace groups
+
+| Trace | Events |
+|---|---|
+| **Concurrent** | binocular pairs (one trial per pair, left-eye onset) |
+| **Conjugate** | concurrent pairs whose horizontal movements (Δφ) have the same sign in both eyes |
+| **Disconjugate** | concurrent pairs with opposite Δφ signs (convergent / divergent) |
+| **Monocular** | unpaired saccades, either eye |
+| **Left only** / **Right only** | unpaired saccades of one eye |
+| **All** | concurrent pairs + all unpaired |
+
+Conjugacy uses the PETS convention that +φ is nasal for the left eye and temporal for the right
+eye, so equal signs mean both eyes rotate the same way about the head's vertical axis. Pairs where
+either eye moves less than *Min |Δφ|* (default 1°) horizontally are left out of both groups.
+
+In table mode, pairing comes from the preprocessing GUI (`concurrency`, `Main`/`Sub`,
+`binocular.sync_diff_ms` in `detection_params.yaml`); rows with `bad_detections` are dropped.
+Query columns: `eye`, `peak_velocity`, `magnitude` (°, `magnitude_raw_angular`), `delta_phi`,
+`delta_theta`, `length`, `conjugacy`, `behavior`, `accel`, `head_movement`.
 
 ## Prerequisites
 

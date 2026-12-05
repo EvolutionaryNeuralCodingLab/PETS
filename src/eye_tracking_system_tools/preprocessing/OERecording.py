@@ -186,6 +186,41 @@ class OERecording:
             print(f'Warning: Error parsing XML files: {e}')
             return None
 
+    @staticmethod
+    def _find_event_file_name(recording_dir: Path, xml_data: Optional[Dict]) -> str:
+        """
+        Name of the TTL events file of a legacy-format recording.
+
+        OE <= 0.5 writes 'all_channels.events'; OE 0.6.x writes '<nodeId>_<source>.events'
+        (e.g. '104_RhythmData.events') and lists it in structure.openephys. The XML parser only
+        reads structure.openephys for versions it parses as > 0.6, and '0.6.7' parses as 0.6,
+        so the name is looked up here directly, in this order:
+        1. the name found by the XML parser, if that file exists;
+        2. the EVENTS filename in structure.openephys, if that file exists;
+        3. 'all_channels.events', if it exists;
+        4. the only '*.events' file other than 'messages.events'.
+        Falls back to 'all_channels.events' (the caller then finds no event file).
+        """
+        if xml_data and xml_data.get('eventFileName') and (recording_dir / xml_data['eventFileName']).exists():
+            return xml_data['eventFileName']
+        structure_path = recording_dir / 'structure.openephys'
+        if structure_path.exists():
+            try:
+                for events in ET.parse(structure_path).getroot().iter('EVENTS'):
+                    name = events.get('filename')
+                    if name and (recording_dir / name).exists():
+                        return name
+            except ET.ParseError as e:
+                print(f'Warning: could not parse {structure_path.name}: {e}')
+        if (recording_dir / 'all_channels.events').exists():
+            return 'all_channels.events'
+        candidates = sorted(p.name for p in recording_dir.glob('*.events') if p.name != 'messages.events')
+        if len(candidates) == 1:
+            return candidates[0]
+        if len(candidates) > 1:
+            print(f'Warning: several event files found ({candidates}); none chosen.')
+        return 'all_channels.events'
+
     def _build_blk_cont(self, software_version: float) -> Dict:
         """
         Build the blkCont structure for continuous data records.
@@ -362,7 +397,9 @@ class OERecording:
         
         if align_to_zero:
             if zeroth_sample is None:
-                zeroth_sample = int(self.globalStartTime_ms * (self.samplingFrequency[0] / 1000))
+                # round, never truncate: globalStartTime_ms is sample/fs*1000 in floating point, and
+                # converting back can land just below the whole number (int() would then be one short)
+                zeroth_sample = int(np.rint(self.globalStartTime_ms * (self.samplingFrequency[0] / 1000)))
             sample_number = timestamps - zeroth_sample
         else:
             sample_number = timestamps
@@ -716,10 +753,15 @@ class OERecording:
         if self.allTimeStamps.ndim == 1:
             self.allTimeStamps = self.allTimeStamps.reshape(1, -1)
         
-        # Check for missing blocks
-        ts_diff = np.diff(self.allTimeStamps[0] if self.allTimeStamps.ndim > 1 else self.allTimeStamps)
-        if np.any(ts_diff > self.dataSamplesPerRecord / self.samplingFrequency[0] * 1000):
-            print('\nError!!! Some blocks are missing in recording!!!')
+        # Check for missing records, in whole samples (comparing float ms falsely flags ~40% of records)
+        rec_start_samples = np.rint(np.ravel(self.allTimeStamps) / self.sample_ms).astype(np.int64)
+        step = np.diff(rec_start_samples)
+        irregular = np.nonzero(step != self.dataSamplesPerRecord)[0]
+        if len(irregular) > 0:
+            where = ', '.join(f'after record {int(i)} (step {int(step[i])} samples)' for i in irregular[:5])
+            more = f' and {len(irregular) - 5} more' if len(irregular) > 5 else ''
+            print(f'\nWarning: record timestamps are not continuous: {where}{more}. '
+                  f'get_data places samples by their timestamps and returns 0 for samples no record holds.')
         
         # Check data integrity
         print('\nChecking integrity of all records in ch1...')
@@ -747,11 +789,8 @@ class OERecording:
         self.bytesPerRecEvnt = self.blkEvnt['bytesPerRec']
         
         # Get event file
-        if xml_data and 'eventFileName' in xml_data:
-            self.eventFileName = xml_data['eventFileName']
-        else:
-            self.eventFileName = 'all_channels.events'
-        
+        self.eventFileName = self._find_event_file_name(recording_dir, xml_data)
+
         event_file = recording_dir / self.eventFileName
         if event_file.exists():
             self.evntFileSize = event_file.stat().st_size
@@ -883,6 +922,148 @@ class OERecording:
         self.accel_files = sorted([i.name for i in mat_file_path.parent.iterdir() if ('AUX' in str(i))],
                                   key=lambda x: self.extract_number_from_file(x, suffix='continuous'))
 
+    # ------------------------------------------------------------------------------------------
+    # Continuous-data reading, shared by get_data / get_analog_data / get_accel_data.
+    #
+    # Everything below works in whole sample numbers (int64), never in floating-point
+    # milliseconds. Sample 0 is the first sample of the first record (the same zero that
+    # allTimeStamps uses). Milliseconds appear only at the edges: start times are converted
+    # to samples once, on the way in, and the returned timestamps are converted back once,
+    # on the way out.
+    # ------------------------------------------------------------------------------------------
+
+    _NP_TYPE_CODES = {'int64': 'i8', 'uint64': 'u8', 'int32': 'i4', 'uint32': 'u4',
+                      'int16': 'i2', 'uint16': 'u2', 'int8': 'i1', 'uint8': 'u1'}
+
+    @staticmethod
+    def _as_scalar(value) -> float:
+        """Return a plain float from a scalar, a 0-d array or a 1-element array (as loaded from .mat)."""
+        return float(np.ravel(np.asarray(value, dtype=np.float64))[0])
+
+    def _record_dtype(self) -> np.dtype:
+        """
+        Numpy structured dtype of one .continuous record, built from blkCont.
+
+        The samples ('data') are big-endian int16; every other field is little-endian.
+        The size of the dtype is checked against bytesPerRecCont so that a wrong layout
+        fails loudly instead of returning shifted data.
+        """
+        fields = []
+        for name, type_name, repeat in zip(self.blkCont['Str'], self.blkCont['Types'], self.blkCont['Repeat']):
+            name = str(name)
+            code = self._NP_TYPE_CODES[str(type_name)]
+            byte_order = '>' if name == 'data' else '<'
+            repeat = int(self._as_scalar(repeat))
+            fields.append((name, byte_order + code, (repeat,)) if repeat > 1 else (name, byte_order + code))
+        rec_dtype = np.dtype(fields)
+        expected = int(self._as_scalar(self.bytesPerRecCont))
+        if rec_dtype.itemsize != expected:
+            raise ValueError(f'Record layout is {rec_dtype.itemsize} bytes but bytesPerRecCont is {expected}; '
+                             f'refusing to read.')
+        if 'data' not in rec_dtype.names or rec_dtype['data'].shape != (self.dataSamplesPerRecord,):
+            raise ValueError('Record layout has no data field of dataSamplesPerRecord samples; refusing to read.')
+        return rec_dtype
+
+    def _record_start_samples(self) -> np.ndarray:
+        """
+        First sample number of every record, relative to the first record, as int64.
+
+        allTimeStamps holds these in ms (sample_number / fs * 1000). Rounding back to
+        samples is exact: the error of the ms value is ~1e-10 of a sample.
+        """
+        ts_ms = np.ravel(np.asarray(self.allTimeStamps, dtype=np.float64))
+        return np.rint(ts_ms / self._as_scalar(self.sample_ms)).astype(np.int64)
+
+    def _windows_to_samples(self, start_time_ms, window_ms):
+        """
+        Convert window start times (ms, any shape) and a window length (ms) to sample numbers.
+
+        Returns (start_samples [n_windows] int64, n_samples int). Each start is rounded to the
+        nearest sample, the length to the nearest whole number of samples. Every window then
+        has exactly n_samples samples by construction.
+        """
+        sample_ms = self._as_scalar(self.sample_ms)
+        starts_ms = np.ravel(np.asarray(start_time_ms, dtype=np.float64))
+        start_samples = np.rint(starts_ms / sample_ms).astype(np.int64)
+        n_samples = int(np.rint(float(window_ms) / sample_ms))
+        if n_samples < 0:
+            raise ValueError(f'window_ms must not be negative (got {window_ms}).')
+        return start_samples, n_samples
+
+    @staticmethod
+    def _resolve_channels(channels, available, kind: str) -> List[int]:
+        """Return the requested channel numbers as a list of ints (all available when None/empty)."""
+        available = [int(c) for c in np.ravel(np.asarray(available))]
+        if channels is None or len(channels) == 0:
+            return available
+        channels = [int(c) for c in np.ravel(np.asarray(channels))]
+        missing = [c for c in channels if c not in available]
+        if missing:
+            raise ValueError(f'{kind} channel(s) {missing} do not exist in the recording '
+                             f'(available: {available}).')
+        return channels
+
+    def _read_windows(self, file_paths: List[Path], start_samples: np.ndarray, n_samples: int,
+                      repress_output: bool = False) -> np.ndarray:
+        """
+        Read the same set of windows from every file in file_paths.
+
+        Returns raw int16 samples, shape [n_files, n_windows, n_samples]. Each sample is placed by
+        its own sample number: sample s comes from record k (the last record starting at or
+        before s), at position s - record_start[k] inside that record. A sample that no record
+        holds (before the start, after the end, or inside a gap between records) is 0, and is
+        reported unless repress_output is True. Windows are independent: a short or missing
+        part of one window never moves the data of another.
+        """
+        n_windows = len(start_samples)
+        out = np.zeros((len(file_paths), n_windows, n_samples), dtype=np.int16)
+        if n_windows == 0 or n_samples == 0 or len(file_paths) == 0:
+            return out
+
+        rec_dtype = self._record_dtype()
+        rec_start = self._record_start_samples()
+        spr = int(self.dataSamplesPerRecord)
+        if np.any(np.diff(rec_start) <= 0):
+            raise ValueError('Record timestamps are not strictly increasing; cannot place samples by time.')
+
+        # sample number of every requested sample: [n_windows, n_samples]
+        sample_grid = start_samples[:, np.newaxis] + np.arange(n_samples, dtype=np.int64)[np.newaxis, :]
+        rec_idx = np.searchsorted(rec_start, sample_grid, side='right') - 1       # record holding each sample
+        offset = sample_grid - rec_start[np.clip(rec_idx, 0, None)]               # position inside that record
+        held = (rec_idx >= 0) & (offset < spr)                                     # False: no record holds it
+
+        for f_i, path in enumerate(file_paths):
+            n_rec_file = (path.stat().st_size - self.headerSizeByte) // rec_dtype.itemsize
+            valid = held & (rec_idx < n_rec_file)
+            records = np.memmap(path, dtype=rec_dtype, mode='r', offset=self.headerSizeByte,
+                                shape=(n_rec_file,))
+            try:
+                samples = records['data']                                          # [n_rec_file, spr] view
+                for w in range(n_windows):
+                    v = valid[w]
+                    if not v.any():
+                        continue
+                    k = rec_idx[w, v]
+                    k_lo, k_hi = int(k[0]), int(k[-1])                             # k is sorted within a window
+                    block = np.asarray(samples[k_lo:k_hi + 1])                     # one contiguous read
+                    out[f_i, w, v] = block[k - k_lo, offset[w, v]]
+            finally:
+                del records
+
+            n_missing = int((~valid).sum())
+            if n_missing and not repress_output:
+                bad_windows = np.nonzero((~valid).any(axis=1))[0]
+                print(f'{path.name}: {n_missing} requested sample(s) in {len(bad_windows)} window(s) '
+                      f'(first: window #{int(bad_windows[0])}) are not in the recording '
+                      f'(before its start, after its end, or in a gap) and were set to 0.')
+        return out
+
+    def _window_timestamps(self, start_samples: np.ndarray, n_samples: int) -> np.ndarray:
+        """Time in ms of every returned sample, [n_windows, n_samples], on the recording's sample grid."""
+        sample_ms = self._as_scalar(self.sample_ms)
+        grid = start_samples[:, np.newaxis] + np.arange(n_samples, dtype=np.int64)[np.newaxis, :]
+        return grid * sample_ms
+
     def get_data(self, channels,
                  start_time_ms,
                  window_ms,
@@ -892,448 +1073,115 @@ class OERecording:
         """
         Retrieve continuous data from Open Ephys .continuous files (neural/headstage channels).
 
-        Open Ephys convention: For headstage channels, the .continuous header field `bitVolts`
-        is in **microvolts per AD count**. So: voltage_µV = raw_int16 * bitVolts.
+        Times are in ms from the first recorded sample (the zero of allTimeStamps). Each start
+        time is rounded to the nearest sample and the window length to a whole number of samples,
+        so every window has exactly round(window_ms / sample_ms) samples, starting at its own
+        rounded start. Samples outside the recording (or in a gap between records) are 0.
 
-        :param channels: channel numbers to sample from [1 x N]
-        :param start_time_ms: window start times [1 x N] in ms
-        :param window_ms: length of each sampling window in ms
-        :param convert_microvolts: when True, convert raw int16 to physical units using header.bitVolts.
-        :param return_timestamps: when True, return sample timestamps in ms
-        :param repress_output: when True, suppress print messages
-        :return: data_matrix [n_channels, n_windows, nSamples]. If convert_microvolts=True, values are in **microvolts (µV)**.
-        """
-        window_samples = int(
-            np.round(window_ms / self.sample_ms))  # round the time in ms to the nearest whole sample count
-        # start_time_ms must be shape [1, n_windows] (e.g. from np.atleast_2d(np.array(times))).
-        # len() on that gives 1, so we use shape to get n_windows.
-        if isinstance(start_time_ms, np.ndarray) and start_time_ms.ndim > 1:
-            n_windows = start_time_ms.shape[1] if start_time_ms.shape[0] == 1 else start_time_ms.shape[0]
-        else:
-            n_windows = len(start_time_ms)
-        start_time_ms = np.round(
-            start_time_ms / self.sample_ms) * self.sample_ms  # round the start times to the nearest whole sample step
-        window_ms = window_samples * self.sample_ms  # get the ms based length of the rounded window
+        Open Ephys convention: for headstage channels the .continuous header field `bitVolts`
+        is in **microvolts per AD count**, so voltage_µV = raw_int16 * bitVolts.
 
-        # deal with the channel numbers:
-        if len(channels) == 0 or channels is None:  # if no channels were provided
-            channels = self.channelNumbers
-
-        if not all([c in self.channelNumbers for c in channels]):  # if requested channels do not exist in the file
-            raise ValueError('one or more of the entered channels does not exist in the recording!')
-        n_ch = len(channels)
-
-        # initialize some variables for the data extraction:
-        # waveform matrix:
-        data_matrix = np.zeros(shape=(int(window_samples), n_windows, n_ch),
-                               dtype=self.blkCont['Types'][3],
-                               order='F')
-        # List to store the record indices for waveform extraction:
-        p_rec_idx = []
-        # List to store the indices where reading from the file should start (one per reading window):
-        read_start_indices = []
-        records_per_trial_list = []
-        for i in range(n_windows):
-            # find the relevant record blocks in the block list:
-            ts_array = self.allTimeStamps[0] if self.allTimeStamps.ndim > 1 else self.allTimeStamps
-            where_result = np.where((ts_array >= (start_time_ms[0][i] - self.recordLength)) &
-                                    (ts_array < (start_time_ms[0][i] + window_ms)))
-            p_single_trial_time_stamps = where_result[0] if len(where_result) > 0 else np.array([])
-            try:
-                # this collects the indices to start reading from
-                read_start_indices.append(p_single_trial_time_stamps[0])
-            except IndexError:
-                read_start_indices.append(p_single_trial_time_stamps)
-
-            # Calculate time stamps in milliseconds based on sampling freq & record block length
-            ts_array = self.allTimeStamps[0] if self.allTimeStamps.ndim > 1 else self.allTimeStamps
-            if len(p_single_trial_time_stamps) > 0:
-                single_trial_time_stamps = np.round(ts_array[p_single_trial_time_stamps] / self.sample_ms) * self.sample_ms
-                # Get the number of records per trial & append to a list
-                records_per_trial = len(single_trial_time_stamps)
-            else:
-                single_trial_time_stamps = np.array([])
-                records_per_trial = 0
-            records_per_trial_list.append(records_per_trial)
-
-            # get the real time values for each sample index:
-            time_idx = np.tile((np.arange(self.dataSamplesPerRecord) * self.sample_ms).reshape(-1, 1),
-                               (1, records_per_trial)) + single_trial_time_stamps.reshape(1, -1)
-            # Find time indices within the requested time window
-            # (chunks are 1024 in size so they are usually cut for most time windows, result is as a boolean matrix)
-            p_rec_idx.append((time_idx >= start_time_ms[0][i]) & (time_idx < (start_time_ms[0][i] + window_ms)))
-
-            # Due to rounding issues, there may be an error when there is one sample too much -
-            # in this case the last sample is removed
-            if np.sum(p_rec_idx[i]) == window_samples + 1:
-                if repress_output is not True:
-                    print(f'sample removed for window #{i}')
-                p_rec_idx[i][0, np.where(p_rec_idx[i][0, :] == 1)[0][0]] = False
-
-        p_rec_idx = np.hstack(p_rec_idx)  # Concatenate record indices into a single array
-
-        # now for the data extraction itself:
-        for i in range(n_ch):  # iterate over channels
-            data = np.zeros(p_rec_idx.shape, dtype=np.dtype('>i2'))  # Initialize the data array for a specific channel
-            curr_rec = 0  # for this channel, initialize the record counter
-            # Resolve by channel id via n2s (supports sparse/subset continuous files).
-            # n2s maps channel_number -> 1-based index into sorted channel_files.
-            c_file = self.oe_file_path / self.channel_files[self.n2s[channels[i]] - 1]
-            with open(c_file, 'rb') as fid:  # open the file such that it will close when left alone
-                for j in range(n_windows):  # Iterate over sampling windows
-                    # use seek to go to the appropriate position in the file
-                    bytes_per_rec = self.bytesPerRecCont if isinstance(self.bytesPerRecCont, (int, float, np.integer)) else self.bytesPerRecCont[0]
-                    fid.seek(int(self.headerSizeByte + (read_start_indices[j] * bytes_per_rec) + np.sum(
-                        self.blkBytesCont[0:3])), 0)
-                    # calculate the skip size, cut in half because each int16 is 2 bytes and the matlab
-                    # function takes bytes as skip (which fromfile does not, uniform datatype)
-                    # bytesPerRecCont is a scalar, blkBytesCont is an array
-                    bytes_per_rec = self.bytesPerRecCont if isinstance(self.bytesPerRecCont, (int, float, np.integer)) else self.bytesPerRecCont[0]
-                    data_bytes = self.blkBytesCont[3] if len(self.blkBytesCont) > 3 else self.blkBytesCont[-1]
-                    skip_size = int((bytes_per_rec - data_bytes) // 2)
-                    read_size = self.dataSamplesPerRecord
-                    # calculate total element count to read:
-                    total_bytes = (read_size + skip_size) * records_per_trial_list[j]
-                    # read data from file in a single vector, including skip_data:
-                    # (Notice datatype is non-flexible in this version of the function!!!)
-                    data_plus_breaks = np.fromfile(fid, dtype=np.dtype('>i2'), count=total_bytes, sep='')
-                    # reshape into an array with a column-per-record shape:
-                    try:
-                        data_plus_breaks = data_plus_breaks.reshape(int(records_per_trial_list[j]),
-                                                                    read_size + skip_size)
-                    except ValueError:
-                        print('There was a problem reshaping ...', data_plus_breaks)
-                        if return_timestamps:
-                            return None, None
-                        else:
-                            return None
-
-                    # slice the array to get rid of the skip_data at the end of each column (record):
-                    clean_data = data_plus_breaks[:, : read_size]
-                    # transpose and store the current_rec data:
-                    data[:, curr_rec: curr_rec + records_per_trial_list[j]] = clean_data.T
-                    curr_rec = curr_rec + records_per_trial_list[j]  # move forward to the next reading window
-            # this loop exit closes the current channel file
-            # vectorize the data from the channel and perform a boolean snipping of non-window samples:
-            data_vec = data.T[p_rec_idx.T]
-
-            # put the data in the final data_matrix waveform matrix:
-            # check for end-of-recording exceedance :
-            if len(data_vec) < int(window_samples) * n_windows:
-                if repress_output is not True:
-                    print(f'The requested data segment between {read_start_indices[j]} ms and '
-                          f'{read_start_indices[j] + window_ms} ms exceeds the recording length, '
-                          f'and will be 0-padded to fit the other windows')
-                num_zeros = (int(window_samples) * n_windows) - len(data_vec)
-                data_vec = np.pad(data_vec, (0, num_zeros), mode='constant')
-            data_matrix[:, :, i] = data_vec.reshape(int(window_samples), n_windows, order='F')
-
-        data_matrix = np.transpose(data_matrix, [2, 1, 0])
-
-        if convert_microvolts:
-            # Open Ephys .continuous: header.bitVolts is microvolts per AD count for headstage channels.
-            # raw_int16 * bitVolts = voltage in µV. Use per-channel scaling (channels can differ in gain).
-            scale_uv_per_ch = np.array([
-                self.MicrovoltsPerAD[np.where(self.channelNumbers == ch)[0][0]] for ch in channels
-            ], dtype=float)
-            data_matrix = data_matrix * scale_uv_per_ch[:, np.newaxis, np.newaxis]
-
-        if return_timestamps:
-            timestamps = np.tile(np.arange(window_samples) * self.sample_ms, (n_windows, 1))
-            start_times = np.tile(start_time_ms.T, window_samples)
-            timestamps = timestamps + start_times
-            return data_matrix, timestamps
-        else:
-            return data_matrix
-
-    def get_analog_data(self, channels, start_time_ms, window_ms, convert_microvolts=True, return_timestamps=True):
-        """
-        Retrieve continuous data from Open Ephys ADC/AUX .continuous files.
-
-        Open Ephys convention: For ADC channels, header.bitVolts is in **volts per AD count**.
-        This code stores bitVolts*1e6 as MicrovoltsPerADAnalog, so output is in µV when convert_microvolts=True.
-
-        :param channels: channel numbers to sample from
-        :param start_time_ms: a list of window start times in ms
+        :param channels: channel numbers to read (list/array); None or empty reads all channels
+        :param start_time_ms: window start times in ms; any shape ([1, N], [N], [N, 1] or a list)
         :param window_ms: length of each window in ms
-        :param convert_microvolts: when True, convert to physical units (output in **microvolts**, µV).
-        :param return_timestamps: when True, return sample timestamps in ms
-        :return: data_matrix [n_channels, n_windows, nSamples]; values in µV when convert_microvolts=True
+        :param convert_microvolts: when True, return µV (float64); otherwise raw int16 counts
+        :param return_timestamps: when True, also return the time in ms of every sample, [n_windows, nSamples]
+        :param repress_output: when True, suppress the message about samples outside the recording
+        :return: data_matrix [n_channels, n_windows, nSamples] (and timestamps)
         """
-        window_samples = int(
-            np.round(window_ms / self.sample_ms))  # round the time in ms to the nearest whole sample count
-        n_windows = len(start_time_ms)  # get the number of start times provided
-        start_time_ms = np.round(
-            start_time_ms / self.sample_ms) * self.sample_ms  # round the start times to the nearest whole sample step
-        window_ms = window_samples * self.sample_ms  # get the ms based length of the rounded window
-
-        # deal with the channel numbers:
-        if len(channels) == 0:  # if no channels were provided
-            channels = self.analogChannelNumbers
-
-        if not all([c in self.analogChannelNumbers for c in channels]):  # if requested channels do not exist in the file
-            raise ValueError('one or more of the entered channels does not exist in the recording!')
-        n_ch = len(channels)
-
-        # initialize some variables for the data extraction:
-        # waveform matrix:
-        data_matrix = np.zeros(shape=(int(window_samples), n_windows, n_ch),
-                               dtype=self.blkCont['Types'][3],
-                               order='F')
-        # List to store the record indices for waveform extraction:
-        p_rec_idx = []
-        # List to store the indices where reading from the file should start (one per reading window):
-        read_start_indices = []
-        records_per_trial_list = []
-        for i in range(n_windows):
-            # find the relevant record blocks in the block list:
-            ts_array = self.allTimeStamps[0] if self.allTimeStamps.ndim > 1 else self.allTimeStamps
-            where_result = np.where((ts_array >= (start_time_ms[0][i] - self.recordLength)) &
-                                    (ts_array < (start_time_ms[0][i] + window_ms)))
-            p_single_trial_time_stamps = where_result[0] if len(where_result) > 0 else np.array([])
-            try:
-                # this collects the indices to start reading from
-                read_start_indices.append(p_single_trial_time_stamps[0])
-            except IndexError:
-                # Edge case: No matching timestamps found for this window
-                # This can occur at recording boundaries or with sparse data
-                # TODO: Improve handling of edge cases at recording boundaries
-                read_start_indices.append(p_single_trial_time_stamps)
-
-            # Calculate time stamps in milliseconds based on sampling freq & record block length
-            ts_array = self.allTimeStamps[0] if self.allTimeStamps.ndim > 1 else self.allTimeStamps
-            if len(p_single_trial_time_stamps) > 0:
-                single_trial_time_stamps = np.round(ts_array[p_single_trial_time_stamps] / self.sample_ms) * self.sample_ms
-                # Get the number of records per trial & append to a list
-                records_per_trial = len(single_trial_time_stamps)
-            else:
-                single_trial_time_stamps = np.array([])
-                records_per_trial = 0
-            records_per_trial_list.append(records_per_trial)
-
-            # get the real time values for each sample index:
-            time_idx = np.tile((np.arange(self.dataSamplesPerRecord) * self.sample_ms).reshape(-1, 1),
-                               (1, records_per_trial)) + single_trial_time_stamps.reshape(1, -1)
-            # Find time indices within the requested time window
-            # (chunks are 1024 in size, so they are usually cut for most time windows, result is as a boolean matrix)
-            p_rec_idx.append((time_idx >= start_time_ms[0][i]) & (time_idx < (start_time_ms[0][i] + window_ms)))
-
-            # Due to rounding issues, there may be an error when there is one sample too much -
-            # in this case the last sample is removed
-            if np.sum(p_rec_idx[i]) == window_samples + 1:
-                print(f'sample removed for window #{i}')
-                p_rec_idx[i][0, np.where(p_rec_idx[i][0, :] == 1)[0][0]] = False
-
-        p_rec_idx = np.hstack(p_rec_idx)  # Concatenate record indices into a single array
-
-        # now for the data extraction itself:
-        for i in range(n_ch):  # iterate over channels
-            data = np.zeros(p_rec_idx.shape, dtype=np.dtype('>i2'))  # Initialize the data array for a specific channel
-            curr_rec = 0  # for this channel, initialize the record counter
-            # Resolve by channel id via n2sA (supports sparse/subset ADC continuous files).
-            c_file = self.oe_file_path / self.analog_files[self.n2sA[channels[i]] - 1]
-            with open(c_file, 'rb') as fid:  # open the file such that it will close when left alone
-                for j in range(n_windows):  # Iterate over sampling windows
-                    # use seek to go to the appropriate position in the file
-                    bytes_per_rec = self.bytesPerRecCont if isinstance(self.bytesPerRecCont, (int, float, np.integer)) else self.bytesPerRecCont[0]
-                    fid.seek(int(self.headerSizeByte + (read_start_indices[j] * bytes_per_rec) + np.sum(
-                        self.blkBytesCont[0:3])), 0)
-                    # calculate the skip size, cut in half because each int16 is 2 bytes and the matlab
-                    # function takes bytes as skip (which fromfile does not, uniform datatype)
-                    # bytesPerRecCont is a scalar, blkBytesCont is an array
-                    bytes_per_rec = self.bytesPerRecCont if isinstance(self.bytesPerRecCont, (int, float, np.integer)) else self.bytesPerRecCont[0]
-                    data_bytes = self.blkBytesCont[3] if len(self.blkBytesCont) > 3 else self.blkBytesCont[-1]
-                    skip_size = int((bytes_per_rec - data_bytes) // 2)
-                    read_size = self.dataSamplesPerRecord
-                    # calculate total element count to read:
-                    total_bytes = (read_size + skip_size) * records_per_trial_list[j]
-                    # read data from file in a single vector, including skip_data:
-                    # (Notice datatype is non-flexible in this version of the function!!!)
-                    data_plus_breaks = np.fromfile(fid, dtype=np.dtype('>i2'), count=total_bytes, sep='')
-                    # reshape into an array with a column-per-record shape:
-                    data_plus_breaks = data_plus_breaks.reshape(int(records_per_trial_list[j]), read_size + skip_size)
-                    # slice the array to get rid of the skip_data at the end of each column (record):
-                    clean_data = data_plus_breaks[:, : read_size]
-                    # transpose and store the current_rec data:
-                    data[:, curr_rec: curr_rec + records_per_trial_list[j]] = clean_data.T
-                    curr_rec = curr_rec + records_per_trial_list[j]  # move forward to the next reading window
-            # this loop exit closes the current channel file
-            # vectorize the data from the channel and perform a boolean snipping of non-window samples:
-            data_vec = data.T[p_rec_idx.T]
-
-            # put the data in the final data_matrix waveform matrix:
-            # check for end-of-recording exceedance :
-            if len(data_vec) < int(window_samples) * n_windows:
-                print(f'The requested data segment between {read_start_indices[j]} ms and '
-                      f'{read_start_indices[j] + window_ms} ms exceeds the recording length, '
-                      f'and will be 0-padded to fit the other windows')
-                num_zeros = (int(window_samples) * n_windows) - len(data_vec)
-                data_vec = np.pad(data_vec, (0, num_zeros), mode='constant')
-            data_matrix[:, :, i] = data_vec.reshape(int(window_samples), n_windows, order='F')
-
-        data_matrix = np.transpose(data_matrix, [2, 1, 0])
+        channels = self._resolve_channels(channels, self.channelNumbers, 'Electrode')
+        start_samples, n_samples = self._windows_to_samples(start_time_ms, window_ms)
+        files = [self.oe_file_path / self.channel_files[self.n2s[ch] - 1] for ch in channels]
+        data_matrix = self._read_windows(files, start_samples, n_samples, repress_output)
 
         if convert_microvolts:
-            data_matrix = data_matrix * self.MicrovoltsPerADAnalog[-1]
+            # per-channel scaling: header.bitVolts is µV per AD count for headstage channels
+            channel_numbers = np.ravel(np.asarray(self.channelNumbers))
+            uv_per_ad = np.ravel(np.asarray(self.MicrovoltsPerAD, dtype=np.float64))
+            scale = np.array([uv_per_ad[np.nonzero(channel_numbers == ch)[0][0]] for ch in channels])
+            data_matrix = data_matrix * scale[:, np.newaxis, np.newaxis]
 
         if return_timestamps:
-            timestamps = np.tile(np.arange(window_samples) * self.sample_ms, (n_windows, 1))
-            start_times = np.tile(start_time_ms.T, window_samples)
-            timestamps = timestamps + start_times
-            return data_matrix, timestamps
-        else:
-            return data_matrix
+            return data_matrix, self._window_timestamps(start_samples, n_samples)
+        return data_matrix
+
+    def get_analog_data(self, channels, start_time_ms, window_ms, convert_microvolts=True,
+                        return_timestamps=True, repress_output=False):
+        """
+        Retrieve continuous data from Open Ephys ADC .continuous files.
+
+        Same windowing as get_data. For ADC channels header.bitVolts is in **volts per AD count**;
+        this class stores bitVolts*1e6 as MicrovoltsPerADAnalog, so output is in µV when
+        convert_microvolts=True, scaled per channel.
+
+        :param channels: ADC channel numbers to read; None or empty reads all
+        :param start_time_ms: window start times in ms; any shape
+        :param window_ms: length of each window in ms
+        :param convert_microvolts: when True, output in µV (float64); otherwise raw int16 counts
+        :param return_timestamps: when True, also return the time in ms of every sample
+        :param repress_output: when True, suppress the message about samples outside the recording
+        :return: data_matrix [n_channels, n_windows, nSamples] (and timestamps)
+        """
+        channels = self._resolve_channels(channels, self.analogChannelNumbers, 'Analog (ADC)')
+        start_samples, n_samples = self._windows_to_samples(start_time_ms, window_ms)
+        files = [self.oe_file_path / self.analog_files[self.n2sA[ch] - 1] for ch in channels]
+        data_matrix = self._read_windows(files, start_samples, n_samples, repress_output)
+
+        if convert_microvolts:
+            uv_per_ad = np.ravel(np.asarray(self.MicrovoltsPerADAnalog, dtype=np.float64))
+            analog_numbers = np.ravel(np.asarray(self.analogChannelNumbers))
+            if len(uv_per_ad) == len(analog_numbers):
+                scale = np.array([uv_per_ad[np.nonzero(analog_numbers == ch)[0][0]] for ch in channels])
+            else:  # metadata (e.g. from an old .mat) holds a single value for all analog channels
+                scale = np.full(len(channels), uv_per_ad[-1])
+            data_matrix = data_matrix * scale[:, np.newaxis, np.newaxis]
+
+        if return_timestamps:
+            return data_matrix, self._window_timestamps(start_samples, n_samples)
+        return data_matrix
 
     def get_accel_data(self, channels, start_time_ms, window_ms, convert_microvolts=True, return_timestamps=True,
-                       direct_paths_to_files=None):
+                       direct_paths_to_files=None, repress_output=False):
         """
-        Retrieve continuous data from Open Ephys AUX (accelerometer) .continuous files.
+        Retrieve continuous data from Open Ephys AUX (headstage accelerometer) .continuous files.
 
-        ADC/AUX bitVolts are in volts per AD; stored as MicrovoltsPerADAnalog = bitVolts*1e6.
-        Here we multiply by MicrovoltsPerADAnalog/1000 so output is in **millivolts (mV)** when convert_microvolts=True.
+        Same windowing as get_data. Each AUX file's own header.bitVolts (volts per AD count) is
+        used, so with convert_microvolts=True the output is in **millivolts (mV)**.
 
-        :param channels: channel numbers to sample from
-        :param start_time_ms: window start times in ms
+        :param channels: 1-based indices into self.accel_files (or into direct_paths_to_files);
+                         None or empty reads all
+        :param start_time_ms: window start times in ms; any shape
         :param window_ms: length of each window in ms
-        :param convert_microvolts: when True, output in **mV**
-        :param return_timestamps: when True, return sample timestamps in ms
-        :return: data_matrix [n_channels, n_windows, nSamples]; values in mV when convert_microvolts=True
+        :param convert_microvolts: when True, output in mV (float64); otherwise raw int16 counts
+        :param return_timestamps: when True, also return the time in ms of every sample
+        :param direct_paths_to_files: optional file names (relative to oe_file_path), aligned with channels
+        :param repress_output: when True, suppress the message about samples outside the recording
+        :return: data_matrix [n_channels, n_windows, nSamples] (and timestamps)
         """
-        window_samples = int(
-            np.round(window_ms / self.sample_ms))  # round the time in ms to the nearest whole sample count
-        n_windows = len(start_time_ms)  # get the number of start times provided
-        start_time_ms = np.round(
-            start_time_ms / self.sample_ms) * self.sample_ms  # round the start times to the nearest whole sample step
-        window_ms = window_samples * self.sample_ms  # get the ms based length of the rounded window
-
-        # deal with the channel numbers:
-        # For accelerometer data we index directly into self.accel_files:
-        # channels are 1-based indices into that list (1..len(self.accel_files)).
-        if not channels:  # if no channels were provided, use all accel files
-            channels = list(range(1, len(self.accel_files) + 1))
-
-        if len(self.accel_files) == 0:
-            raise ValueError("No accelerometer (AUX) files were found for this recording.")
-
-        if not all(1 <= int(c) <= len(self.accel_files) for c in channels):
-            raise ValueError(
-                f"Requested accelerometer channels {channels} are out of range. "
-                f"Valid indices are 1..{len(self.accel_files)} corresponding to self.accel_files."
-            )
-
-        # Ensure we are working with plain ints
-        channels = [int(c) for c in channels]
-        n_ch = len(channels)
-
-        # initialize some variables for the data extraction:
-        # waveform matrix:
-        data_matrix = np.zeros(shape=(int(window_samples), n_windows, n_ch),
-                               dtype=self.blkCont['Types'][3],
-                               order='F')
-        # List to store the record indices for waveform extraction:
-        p_rec_idx = []
-        # List to store the indices where reading from the file should start (one per reading window):
-        read_start_indices = []
-        records_per_trial_list = []
-        for i in range(n_windows):
-            # find the relevant record blocks in the block list:
-            ts_array = self.allTimeStamps[0] if self.allTimeStamps.ndim > 1 else self.allTimeStamps
-            where_result = np.where((ts_array >= (start_time_ms[0][i] - self.recordLength)) &
-                                    (ts_array < (start_time_ms[0][i] + window_ms)))
-            p_single_trial_time_stamps = where_result[0] if len(where_result) > 0 else np.array([])
-            try:
-                # this collects the indices to start reading from
-                read_start_indices.append(p_single_trial_time_stamps[0])
-            except IndexError:
-                # Edge case: No matching timestamps found for this window
-                # This can occur at recording boundaries or with sparse data
-                # TODO: Improve handling of edge cases at recording boundaries
-                read_start_indices.append(p_single_trial_time_stamps)
-
-            # Calculate time stamps in milliseconds based on sampling freq & record block length
-            ts_array = self.allTimeStamps[0] if self.allTimeStamps.ndim > 1 else self.allTimeStamps
-            if len(p_single_trial_time_stamps) > 0:
-                single_trial_time_stamps = np.round(ts_array[p_single_trial_time_stamps] / self.sample_ms) * self.sample_ms
-                # Get the number of records per trial & append to a list
-                records_per_trial = len(single_trial_time_stamps)
-            else:
-                single_trial_time_stamps = np.array([])
-                records_per_trial = 0
-            records_per_trial_list.append(records_per_trial)
-
-            # get the real time values for each sample index:
-            time_idx = np.tile((np.arange(self.dataSamplesPerRecord) * self.sample_ms).reshape(-1, 1),
-                               (1, records_per_trial)) + single_trial_time_stamps.reshape(1, -1)
-            # Find time indices within the requested time window
-            # (chunks are 1024 in size so they are usually cut for most time windows, result is as a boolean matrix)
-            p_rec_idx.append((time_idx >= start_time_ms[0][i]) & (time_idx < (start_time_ms[0][i] + window_ms)))
-
-            # Due to rounding issues, there may be an error when there is one sample too much -
-            # in this case the last sample is removed
-            if np.sum(p_rec_idx[i]) == window_samples + 1:
-                print(f'sample removed for window #{i}')
-                p_rec_idx[i][0, np.where(p_rec_idx[i][0, :] == 1)[0][0]] = False
-
-        p_rec_idx = np.hstack(p_rec_idx)  # Concatenate record indices into a single array
-
-        # now for the data extraction itself:
-        for i in range(n_ch):  # iterate over channels
-            data = np.zeros(p_rec_idx.shape, dtype=np.dtype('>i2'))  # Initialize the data array for a specific channel
-            curr_rec = 0  # for this channel, initialize the record counter
-            if direct_paths_to_files is None:
-                # channels use 1-based indexing into self.accel_files
-                c_file = self.oe_file_path / self.accel_files[channels[i] - 1]
-            else:
-                # direct_paths_to_files should already be aligned with the requested channels
-                c_file = self.oe_file_path / direct_paths_to_files[i]
-            with open(c_file, 'rb') as fid:  # open the file such that it will close when left alone
-                for j in range(n_windows):  # Iterate over sampling windows
-                    # use seek to go to the appropriate position in the file
-                    bytes_per_rec = self.bytesPerRecCont if isinstance(self.bytesPerRecCont, (int, float, np.integer)) else self.bytesPerRecCont[0]
-                    fid.seek(int(self.headerSizeByte + (read_start_indices[j] * bytes_per_rec) + np.sum(
-                        self.blkBytesCont[0:3])), 0)
-                    # calculate the skip size, cut in half because each int16 is 2 bytes and the matlab
-                    # function takes bytes as skip (which fromfile does not, uniform datatype)
-                    # bytesPerRecCont is a scalar, blkBytesCont is an array
-                    bytes_per_rec = self.bytesPerRecCont if isinstance(self.bytesPerRecCont, (int, float, np.integer)) else self.bytesPerRecCont[0]
-                    data_bytes = self.blkBytesCont[3] if len(self.blkBytesCont) > 3 else self.blkBytesCont[-1]
-                    skip_size = int((bytes_per_rec - data_bytes) // 2)
-                    read_size = self.dataSamplesPerRecord
-                    # calculate total element count to read:
-                    total_bytes = (read_size + skip_size) * records_per_trial_list[j]
-                    # read data from file in a single vector, including skip_data:
-                    # (Notice datatype is non-flexible in this version of the function!!!)
-                    data_plus_breaks = np.fromfile(fid, dtype=np.dtype('>i2'), count=total_bytes, sep='')
-                    # reshape into an array with a column-per-record shape:
-                    data_plus_breaks = data_plus_breaks.reshape(int(records_per_trial_list[j]), read_size + skip_size)
-                    # slice the array to get rid of the skip_data at the end of each column (record):
-                    clean_data = data_plus_breaks[:, : read_size]
-                    # transpose and store the current_rec data:
-                    data[:, curr_rec: curr_rec + records_per_trial_list[j]] = clean_data.T
-                    curr_rec = curr_rec + records_per_trial_list[j]  # move forward to the next reading window
-            # this loop exit closes the current channel file
-            # vectorize the data from the channel and perform a boolean snipping of non-window samples:
-            data_vec = data.T[p_rec_idx.T]
-
-            # put the data in the final data_matrix waveform matrix:
-            # check for end-of-recording exceedance :
-            if len(data_vec) < int(window_samples) * n_windows:
-                print(f'The requested data segment between {read_start_indices[j]} ms and '
-                      f'{read_start_indices[j] + window_ms} ms exceeds the recording length, '
-                      f'and will be 0-padded to fit the other windows')
-                num_zeros = (int(window_samples) * n_windows) - len(data_vec)
-                data_vec = np.pad(data_vec, (0, num_zeros), mode='constant')
-            data_matrix[:, :, i] = data_vec.reshape(int(window_samples), n_windows, order='F')
-
-        data_matrix = np.transpose(data_matrix, [2, 1, 0])
+        if direct_paths_to_files is None:
+            if len(self.accel_files) == 0:
+                raise ValueError('No accelerometer (AUX) files were found for this recording.')
+            channels = self._resolve_channels(channels, range(1, len(self.accel_files) + 1), 'Accelerometer (AUX)')
+            files = [self.oe_file_path / self.accel_files[ch - 1] for ch in channels]
+        else:
+            files = [self.oe_file_path / p for p in direct_paths_to_files]
+            if channels is None or len(channels) == 0:
+                channels = list(range(1, len(files) + 1))
+            if len(files) != len(channels):
+                raise ValueError('direct_paths_to_files must have one file per requested channel.')
+        start_samples, n_samples = self._windows_to_samples(start_time_ms, window_ms)
+        data_matrix = self._read_windows(files, start_samples, n_samples, repress_output)
 
         if convert_microvolts:
-            data_matrix = data_matrix * self.MicrovoltsPerADAnalog[-1] / 1000
+            # volts per AD count from each AUX file's own header -> mV per AD count
+            mv_per_ad = []
+            for path in files:
+                bit_volts = self._parse_continuous_header(path).get('bitVolts')
+                if not isinstance(bit_volts, (int, float)) or bit_volts <= 0:
+                    raise ValueError(f'No valid bitVolts in the header of {path.name}; cannot convert to mV.')
+                mv_per_ad.append(bit_volts * 1000.0)
+            data_matrix = data_matrix * np.array(mv_per_ad)[:, np.newaxis, np.newaxis]
 
         if return_timestamps:
-            timestamps = np.tile(np.arange(window_samples) * self.sample_ms, (n_windows, 1))
-            start_times = np.tile(start_time_ms.T, window_samples)
-            timestamps = timestamps + start_times
-            return data_matrix, timestamps
-        else:
-            return data_matrix
+            return data_matrix, self._window_timestamps(start_samples, n_samples)
+        return data_matrix

@@ -4362,7 +4362,9 @@ class BlockSync:
         # first, try and get the sample_num from a pre-performed step:
         if self.oe_rec is not None:
             # if access to the recording metadata exists calculate the zeroth lag with the sample_rate
-            self.zeroth_sample_number = int(self.oe_rec.globalStartTime_ms * (self.sample_rate / 1000))
+            # round, never truncate: globalStartTime_ms is sample/fs*1000 in floating point, and
+            # converting back can land just below the whole number (int() would then be one short)
+            self.zeroth_sample_number = int(np.rint(self.oe_rec.globalStartTime_ms * (self.sample_rate / 1000)))
 
         elif (self.analysis_path / 'zeroth_sample_num.csv').exists():
             df = pd.read_csv(self.analysis_path / 'zeroth_sample_num.csv')

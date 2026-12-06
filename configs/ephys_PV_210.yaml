@@ -1,0 +1,16 @@
+# Spike sorting settings for PV_210 (linear flexible probe), used by
+#   python -m eye_tracking_system_tools.ephys day --config configs/ephys_PV_210.yaml --date 2026_12_03
+# Paths are the compute server's. See docs/ephys_spike_sorting.md.
+ephys:
+  animal: PV_210
+  lab_root: /media/sil1/Data/Nimrod/experiments   # <lab_root>/<animal>/<date>/block_NNN
+  work_root: /media/E/NimrodL/ks                  # fast disk; cleared with `clean` afterwards
+  probe: Flex_Linear_new.prb                      # shipped in ephys/probes
+  channels: 1-32
+  record_node_glob: "oe_files/*/Record Node *"
+  led_ttl_line: 1          # LED driver pulse every ~60 s; bridged with a straight line
+  led_ms: [-1.0, 5.0]
+  preset: lizard_linear_v1 # GUI backup 2025-12-28 + min_template_size 10, nt 61, artifact_threshold 3600
+  changes: {}
+  jolts: {}                # defaults: x_noise 8, min_channels 12, merge_ms 10, pad_ms 5
+  junction_ms: 100

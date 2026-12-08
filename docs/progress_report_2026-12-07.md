@@ -9,10 +9,38 @@ The scripts are kept **as they ran**, not tidied:
 
 They have day 3 and their block lists written into the code. The generalized versions are planned in Channels `data-analysis/drafts/pets-consolidation-plan-2026-12-08.md`. They will replace these scripts only after they reproduce these numbers.
 
-**Deck:** _(path to the final presentation: to be added)_.
+**Deck:** `Progress_report_8_final.pptx`, on Nimrod's Mac in `~/Documents/Presentations/Progress reports/` (61 slides, 940 MB). The PV_210 analyses are slides 32–41; see *What the deck showed* below.
 **Outputs:**
 - In the repo, `outputs/talk_2026_12_07/` (gitignored).
-- Copied, without the LFP cache, to the lab drive at `PV_210/_analysis/progress_report_2026-12-07/`.
+- Copied, without the LFP cache and the clips, to the lab drive at `PV_210/_analysis/progress_report_2026-12-07/`.
+- The deck's own PV_210 pictures, exactly as embedded, are in `as_shown_in_deck/` in that folder.
+
+## What the deck showed (slides 32–41)
+
+Each picture was matched to the outputs byte for byte.
+
+| Slide | Title on the slide | Picture | Made by |
+|---|---|---|---|
+| 32 | Electrode placement for this data | photo | (not from this code) |
+| 33 | (video) | `clips/strikes_d3_eyes_ch18.mp4`: every day-3 strike, eyes + arena + LFP ch 18 | `strike_montage.py` |
+| 34 | Spectrogramming the behavioural state change (first try) | an **earlier render** of `bug_appearance_lfp/bug_first_large_saccade_ch17_spectrogram_of_mean.png` (164 trials, 6 blocks). The script was re-run at 03:07 on Dec 7 and overwrote the file; the deck's own copy is `as_shown_in_deck/slide34_image64.png` | `bug_appearance_lfp.py` |
+| 35 | Per-trial baseline (5 s before the bug appears) | `bug_appearance_lfp/bug_first_large_saccade_ch17.png` | `bug_appearance_lfp.py` |
+| 36 | Zooming in | `bug_appearance_lfp/bug_first_large_saccade_ch17_zoom_pre2s.png` (with 35's picture) | `bug_appearance_lfp.py` |
+| 37 | "The LFP trace looks dirty … maybe some pre-saccade effect" | `lfp/saccade_types_bp1_40/ch17_saccade_types_pm1s_all.png`: **all saccade sizes**, BP 1–40, ±1 s, ch 17 (2,395 / 942 / 1,242) | `saccade_lfp_types.py --all-sizes` |
+| 38 | "Maybe spikes?" | `spikes/saccade_types_pm1s.png` and `spikes/saccade_types_pm5s.png` | `population_psth.py` |
+| 39 | Spectral contents per state (eye movements) | `spectral/report/fig1_state_definition_block016.png` | `state_spectra.py` |
+| 40 | … (eye movements and pupil) | `spectral/report/fig2_saccade_states_ch17.png` | `state_spectra.py` |
+| 41 | … (eye movements and pupil) | `spectral/report/fig3_pupil_states_ch17.png` | `state_spectra.py` |
+
+**Made but not in the final deck:**
+- the peri-event saccade rate and bugs on/off plots;
+- the per-block and pooled saccade LFP, and the strike LFP;
+- the larger-saccade LFP versions;
+- the spectral controls (CAR, head still, slides of the 5-slide spectral deck);
+- the head-moving spike plots;
+- the single event clips.
+
+They stay documented below because they informed what was shown. Slide 43's "bonus" vestibular videos are older material.
 
 Run from the repo root with `PY=~/miniforge3/envs/eye_repo_mac/bin/python`, the data drive at `/Volumes/Data`. Nothing writes into a block folder.
 

@@ -1,0 +1,37 @@
+# Behaviour-locked ephys analyses for PV_210, reproducing the progress report of 2026-12-07.
+#   python -m eye_tracking_system_tools.ephys_analysis --config configs/ephys_analysis_PV_210.yaml --dry-run
+#   python -m eye_tracking_system_tools.ephys_analysis --config configs/ephys_analysis_PV_210.yaml --tag <tag>
+# Results: <experiments_root>/<animal>/_analysis/ephys_analysis/<analysis>/<YYYY-MM-DD>_<tag>/
+# LFP caches: <block>/analysis/ephys_analysis/lfp_1000hz.npz (built once, ~270 MB per 35-min block).
+# Every setting and its reason: docs/ephys_analysis.md. Defaults: ephys_analysis/config.py.
+experiments_root: /Volumes/Data/Nimrod/experiments
+animal: PV_210
+blocks:
+  # day 3: 012 has no saccade table yet (re-synced on Dec 6), 014 is 3.4 min with none
+  "2026_12_03": ["013", "015", "016", "017", "018", "019"]
+tag: progress_report_2026-12-07
+workers: 6
+
+analyses:
+  saccade_lfp:
+    channels: [17, 18]            # 17 = the channel pick's choice on day 3; 18 for comparison
+    band: [1, 40]
+    windows_s: [1, 5]
+    sizes: [large, all]
+    channel_pick: true
+
+  saccade_psth:
+    sort_tag: day_units_2026-12-07   # the curated day-3 day sort, split back per block
+    unit_labels: [mua]
+    windows_s: [1, 5]
+
+  spectral_states:
+    channels: [17, 18]
+    timeline_block: "016"
+
+  bug_saccade_lfp:
+    channels: [17]
+
+  peri_event_rate:
+    table: synced                 # as in the talk: concurrent pairs, timed by the right eye
+    eye: R

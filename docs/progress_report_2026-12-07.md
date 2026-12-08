@@ -12,7 +12,7 @@ They have day 3 and their block lists written into the code. The generalized ver
 **Deck:** `Progress_report_8_final.pptx`, on Nimrod's Mac in `~/Documents/Presentations/Progress reports/` (61 slides, 940 MB). The PV_210 analyses are slides 32–41; see *What the deck showed* below.
 **Outputs:**
 - In the repo, `outputs/talk_2026_12_07/` (gitignored).
-- Copied, without the LFP cache and the clips, to the lab drive at `PV_210/_analysis/progress_report_2026-12-07/`.
+- Copied, with the clips but without the LFP cache, to the lab drive at `PV_210/_analysis/progress_report_2026-12-07/`.
 - The deck's own PV_210 pictures, exactly as embedded, are in `as_shown_in_deck/` in that folder.
 
 ## What the deck showed (slides 32–41)

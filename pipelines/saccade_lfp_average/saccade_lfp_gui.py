@@ -3,10 +3,16 @@ GUI for saccade-aligned LFP average plots.
 
 Launch:
     python pipelines/saccade_lfp_average/saccade_lfp_gui.py
+    python pipelines/saccade_lfp_average/saccade_lfp_gui.py \\
+        --experiment-path /Volumes/Data/Nimrod/experiments --animal PV_210 --blocks 013 [--run]
+
+By default saccades come from the preprocessing GUI's table
+(``analysis/saccades/saccade_events.csv``); velocity / legacy detection remain available.
 """
 
 from __future__ import annotations
 
+import argparse
 import contextlib
 import io
 import queue
@@ -28,18 +34,29 @@ if str(_SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(_SCRIPT_DIR))
 
 from saccade_lfp_core import (  # noqa: E402
+    SACCADE_TABLE_RELPATH,
+    TRACE_GROUPS,
     EyeKey,
-    PlotConfig,
     PipelineResult,
+    PlotConfig,
     build_figure,
     discover_block_numbers,
     export_display_figures,
+    group_counts,
     normalize_block_numbers,
     parse_electrodes,
     recompute_averages,
     resolve_export_paths,
     run_pipeline,
 )
+
+SOURCES = {
+    "Preprocessing table": "table",
+    "Velocity detection": "velocity",
+    "Legacy detection": "legacy",
+}
+PREVIEW_DPI = 90
+IS_MAC = sys.platform == "darwin"
 
 
 class GuiLoadLog:
@@ -54,7 +71,7 @@ class GuiLoadLog:
                 level, msg = self._queue.get_nowait()
             except queue.Empty:
                 break
-            self._text.insert(tk.END, f"{level}: {msg}\n")
+            self._text.insert(tk.END, (f"{level}: " if level != "INFO" else "") + f"{msg}\n")
             self._text.see(tk.END)
         self._root.after(100, self.poll)
 
@@ -65,451 +82,376 @@ class GuiLoadLog:
         self._queue.put(("WARN", msg))
 
 
+def _scrollable(parent: tk.Misc, *, horizontal: bool = False) -> tuple[tk.Canvas, ttk.Frame]:
+    """A canvas with scrollbars and an inner frame; mouse wheel scrolls it while hovered."""
+    canvas = tk.Canvas(parent, highlightthickness=0)
+    inner = ttk.Frame(canvas)
+    window = canvas.create_window((0, 0), window=inner, anchor=tk.NW)
+    inner.bind("<Configure>", lambda _e: canvas.configure(scrollregion=canvas.bbox("all")))
+    vbar = ttk.Scrollbar(parent, orient=tk.VERTICAL, command=canvas.yview)
+    canvas.configure(yscrollcommand=vbar.set)
+    if horizontal:
+        hbar = ttk.Scrollbar(parent, orient=tk.HORIZONTAL, command=canvas.xview)
+        canvas.configure(xscrollcommand=hbar.set)
+        hbar.pack(side=tk.BOTTOM, fill=tk.X)
+    else:
+        canvas.bind("<Configure>", lambda e: canvas.itemconfigure(window, width=e.width))
+    vbar.pack(side=tk.RIGHT, fill=tk.Y)
+    canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+
+    def wheel(event) -> None:
+        step = -event.delta if IS_MAC else int(-event.delta / 120)
+        canvas.yview_scroll(step, "units")
+
+    canvas.bind("<Enter>", lambda _e: canvas.bind_all("<MouseWheel>", wheel))
+    canvas.bind("<Leave>", lambda _e: canvas.unbind_all("<MouseWheel>"))
+    return canvas, inner
+
+
 class SaccadeLfpApp(tk.Tk):
-    def __init__(self) -> None:
+    def __init__(self, args: argparse.Namespace | None = None) -> None:
         super().__init__()
-        self.title("Saccade-aligned LFP average")
+        self.title("Saccade-aligned LFP")
+        self.geometry("1500x950")
         self.minsize(1100, 700)
 
-        self._experiment_path = tk.StringVar()
-        self._animal = tk.StringVar(value="PV_106")
-        self._analysis_folder = tk.StringVar()
-        self._electrodes = tk.StringVar(value="1")
+        self._experiment_path = tk.StringVar(value=str(getattr(args, "experiment_path", "") or ""))
+        self._animal = tk.StringVar(value=getattr(args, "animal", "") or "")
+        self._source = tk.StringVar(value="Preprocessing table")
         self._query = tk.StringVar()
-        self._plot_label = tk.StringVar()
-        self._export_dir = tk.StringVar()
-        self._main_out = tk.StringVar()
-        self._legend_out = tk.StringVar()
-        self._readonly_entries: dict[int, ttk.Entry] = {}
-
+        self._channels = tk.StringVar(value=getattr(args, "channels", None) or "all")
         self._half_window = tk.DoubleVar(value=500.0)
+        self._lfp_rate = tk.DoubleVar(value=1000.0)
+        self._use_baseline = tk.BooleanVar(value=True)
+        self._base_from = tk.DoubleVar(value=-300.0)
+        self._base_to = tk.DoubleVar(value=-100.0)
+        self._noise_k = tk.DoubleVar(value=0.0)
+        self._min_conj = tk.DoubleVar(value=1.0)
+
+        # detection (velocity / legacy only)
         self._saccade_threshold = tk.DoubleVar(value=2.0)
         self._min_saccade_frames = tk.IntVar(value=1)
-        self._batch_size = tk.IntVar(value=200)
-        self._dpi = tk.IntVar(value=300)
-        self._fig_w = tk.DoubleVar(value=2.4)
-        self._fig_h = tk.DoubleVar(value=1.8)
-        self._label_fs = tk.DoubleVar(value=9.0)
-        self._tick_fs = tk.DoubleVar(value=8.0)
-        self._sem_alpha = tk.DoubleVar(value=0.15)
-        self._ep_noise_std_k = tk.DoubleVar(value=0.0)
-
-        self._detection_mode = tk.StringVar(value="velocity")
         self._eye_data_source = tk.StringVar(value="auto")
         self._legacy_speed_threshold = tk.DoubleVar(value=2.0)
         self._legacy_magnitude_calib = tk.DoubleVar(value=1.0)
-        self._legacy_sync_diff_ms = tk.DoubleVar(value=680.0)
+        self._sync_diff_ms = tk.DoubleVar(value=680.0)
 
-        self._show_concurrent = tk.BooleanVar(value=True)
-        self._show_monocular = tk.BooleanVar(value=True)
-        self._show_left = tk.BooleanVar(value=True)
-        self._show_right = tk.BooleanVar(value=True)
-        self._show_all = tk.BooleanVar(value=True)
+        # figure
+        self._n_cols = tk.IntVar(value=0)
+        self._share_y = tk.BooleanVar(value=False)
+        self._panel_w = tk.DoubleVar(value=2.4)
+        self._panel_h = tk.DoubleVar(value=1.8)
+        self._label_fs = tk.DoubleVar(value=9.0)
+        self._tick_fs = tk.DoubleVar(value=8.0)
+        self._sem_alpha = tk.DoubleVar(value=0.15)
+        self._dpi = tk.IntVar(value=300)
+        self._batch_size = tk.IntVar(value=200)
+        self._plot_label = tk.StringVar()
+        self._style_open = tk.BooleanVar(value=False)
+
+        default_on = {"Concurrent", "Conjugate", "Disconjugate", "L", "R"}
+        self._show: dict[EyeKey, tk.BooleanVar] = {
+            k: tk.BooleanVar(value=k in default_on) for k, _, _ in TRACE_GROUPS
+        }
+        self._trace_checks: dict[EyeKey, ttk.Checkbutton] = {}
 
         self._block_vars: dict[str, tk.BooleanVar] = {}
+        self._preselect = {f"{int(b):03d}" for b in (getattr(args, "blocks", None) or [])}
         self._result: PipelineResult | None = None
-        self._export_main_path: Path | None = None
-        self._export_legend_path: Path | None = None
         self._current_fig: Figure | None = None
-        self._legend_handles: list = []
-        self._legend_labels: list[str] = []
         self._busy = False
         self._canvas: FigureCanvasTkAgg | None = None
         self._toolbar: NavigationToolbar2Tk | None = None
-        self._plot_frame: ttk.Frame | None = None
-        self._left_canvas: tk.Canvas | None = None
 
         self._build_ui()
+        self._on_source_change()
+        if self._experiment_path.get():
+            self._refresh_animals()
+        if getattr(args, "run", False):
+            self.after(300, self._run)
 
+    # ------------------------------------------------------------------ layout
     def _build_ui(self) -> None:
         paned = ttk.Panedwindow(self, orient=tk.HORIZONTAL)
         paned.pack(fill=tk.BOTH, expand=True, padx=6, pady=6)
 
-        left_outer = ttk.Frame(paned, padding=4)
-        paned.add(left_outer, weight=1)
+        left_outer = ttk.Frame(paned, width=430)
+        paned.add(left_outer, weight=0)
+        _, left = _scrollable(left_outer)
 
-        self._left_canvas = tk.Canvas(left_outer, highlightthickness=0, width=420)
-        left_scroll = ttk.Scrollbar(left_outer, orient=tk.VERTICAL, command=self._left_canvas.yview)
-        left = ttk.Frame(self._left_canvas)
-        left.bind(
-            "<Configure>",
-            lambda e: self._left_canvas.configure(scrollregion=self._left_canvas.bbox("all")),
-        )
-        self._left_window_id = self._left_canvas.create_window((0, 0), window=left, anchor=tk.NW)
+        right = ttk.Frame(paned)
+        paned.add(right, weight=1)
 
-        def _fit_left_panel(event) -> None:
-            self._left_canvas.itemconfigure(self._left_window_id, width=event.width)
+        # --- Data
+        data = ttk.LabelFrame(left, text="1  Data", padding=6)
+        data.pack(fill=tk.X, pady=4, padx=(0, 6))
+        data.columnconfigure(1, weight=1)
+        ttk.Label(data, text="Experiment folder").grid(row=0, column=0, sticky=tk.W)
+        exp_entry = ttk.Entry(data, textvariable=self._experiment_path)
+        exp_entry.grid(row=0, column=1, sticky=tk.EW, padx=4)
+        exp_entry.bind("<Return>", lambda _e: self._refresh_animals())
+        ttk.Button(data, text="Browse", width=7, command=self._browse_experiment).grid(row=0, column=2)
+        ttk.Label(data, text="Animal").grid(row=1, column=0, sticky=tk.W, pady=(4, 0))
+        self._animal_box = ttk.Combobox(data, textvariable=self._animal, width=14)
+        self._animal_box.grid(row=1, column=1, sticky=tk.W, padx=4, pady=(4, 0))
+        self._animal_box.bind("<<ComboboxSelected>>", lambda _e: self._scan_blocks())
+        self._animal_box.bind("<Return>", lambda _e: self._scan_blocks())
 
-        self._left_canvas.bind("<Configure>", _fit_left_panel)
-        self._left_canvas.configure(yscrollcommand=left_scroll.set)
-        self._left_canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-        left_scroll.pack(side=tk.RIGHT, fill=tk.Y)
-
-        def _on_mousewheel(event) -> None:
-            if self._left_canvas is not None:
-                self._left_canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
-
-        self._left_canvas.bind("<Enter>", lambda _e: self._left_canvas.bind_all("<MouseWheel>", _on_mousewheel))
-        self._left_canvas.bind("<Leave>", lambda _e: self._left_canvas.unbind_all("<MouseWheel>"))
-
-        paths = ttk.LabelFrame(left, text="Paths (type or browse)", padding=6)
-        paths.pack(fill=tk.X, pady=4)
-        ttk.Label(
-            paths,
-            text="Paths can be typed directly or chosen with Browse.",
-            font=("", 8),
-            wraplength=380,
-        ).pack(anchor=tk.W, pady=(0, 4))
-
-        self._path_row(
-            paths,
-            "Experiment folder:",
-            self._experiment_path,
-            self._browse_experiment,
-        )
-        self._path_row(paths, "Animal:", self._animal, None)
-        self._path_row(
-            paths,
-            "Analysis folder:",
-            self._analysis_folder,
-            self._browse_analysis_folder,
-        )
-        scan_row = ttk.Frame(paths)
-        scan_row.pack(fill=tk.X, pady=(4, 0))
-        ttk.Button(scan_row, text="Scan blocks", command=self._scan_blocks).pack(side=tk.LEFT)
-
-        blocks_frame = ttk.LabelFrame(left, text="Blocks", padding=6)
-        blocks_frame.pack(fill=tk.BOTH, expand=True, pady=4)
-        btns = ttk.Frame(blocks_frame)
+        blocks = ttk.Frame(data)
+        blocks.grid(row=2, column=0, columnspan=3, sticky=tk.NSEW, pady=(6, 0))
+        btns = ttk.Frame(blocks)
         btns.pack(fill=tk.X)
-        ttk.Button(btns, text="Select all", command=self._select_all_blocks).pack(side=tk.LEFT)
-        ttk.Button(btns, text="Clear", command=self._clear_blocks).pack(side=tk.LEFT, padx=4)
+        ttk.Label(btns, text="Blocks").pack(side=tk.LEFT)
+        ttk.Button(btns, text="All with table", command=self._select_with_table).pack(side=tk.RIGHT)
+        ttk.Button(btns, text="Clear", command=self._clear_blocks).pack(side=tk.RIGHT, padx=4)
+        box = ttk.Frame(blocks, height=150)
+        box.pack(fill=tk.X)
+        box.pack_propagate(False)
+        _, self._blocks_inner = _scrollable(box)
 
-        self._blocks_canvas = tk.Canvas(blocks_frame, height=120, highlightthickness=0)
-        blocks_scroll = ttk.Scrollbar(
-            blocks_frame, orient=tk.VERTICAL, command=self._blocks_canvas.yview
-        )
-        self._blocks_inner = ttk.Frame(self._blocks_canvas)
-        self._blocks_inner.bind(
-            "<Configure>",
-            lambda e: self._blocks_canvas.configure(scrollregion=self._blocks_canvas.bbox("all")),
-        )
-        self._blocks_canvas.create_window((0, 0), window=self._blocks_inner, anchor=tk.NW)
-        self._blocks_canvas.configure(yscrollcommand=blocks_scroll.set)
-        self._blocks_canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-        blocks_scroll.pack(side=tk.RIGHT, fill=tk.Y)
-
-        ep_frame = ttk.LabelFrame(left, text="Electrophysiology", padding=6)
-        ep_frame.pack(fill=tk.X, pady=4)
-        row = ttk.Frame(ep_frame)
+        # --- Saccades
+        sac = ttk.LabelFrame(left, text="2  Saccades", padding=6)
+        sac.pack(fill=tk.X, pady=4, padx=(0, 6))
+        row = ttk.Frame(sac)
         row.pack(fill=tk.X)
-        ttk.Label(row, text="HS channels:").pack(side=tk.LEFT)
-        ttk.Entry(row, textvariable=self._electrodes, width=20).pack(side=tk.LEFT, padx=4)
-        ttk.Label(row, text="(comma-separated)").pack(side=tk.LEFT)
-        noise_row = ttk.Frame(ep_frame)
-        noise_row.pack(fill=tk.X, pady=(6, 0))
-        noise_row.columnconfigure(1, weight=1)
-        ttk.Label(noise_row, text="Noise filter k:").grid(row=0, column=0, sticky=tk.W, padx=(0, 6))
-        noise_spin = ttk.Spinbox(
-            noise_row,
-            textvariable=self._ep_noise_std_k,
-            from_=0,
-            to=50,
-            increment=0.5,
-            width=8,
-        )
-        noise_spin.grid(row=0, column=1, sticky=tk.W)
-        ttk.Button(
-            noise_row,
-            text="Apply",
-            width=8,
-            command=self._reapply_noise_filter,
-        ).grid(row=0, column=2, sticky=tk.W, padx=(6, 0))
-        ttk.Label(
-            ep_frame,
-            text="0 = off. Drop trials with snippet std > k × median(trial std). "
-            "Apply re-averages cached trials (no re-extract).",
-            font=("", 8),
-            wraplength=380,
-        ).pack(anchor=tk.W, pady=(4, 0))
+        ttk.Label(row, text="Source").pack(side=tk.LEFT)
+        src = ttk.Combobox(row, textvariable=self._source, values=list(SOURCES), state="readonly", width=20)
+        src.pack(side=tk.LEFT, padx=4)
+        src.bind("<<ComboboxSelected>>", lambda _e: self._on_source_change())
 
-        filt = ttk.LabelFrame(left, text="Saccade filter (pandas query)", padding=6)
-        filt.pack(fill=tk.X, pady=4)
-        ttk.Entry(filt, textvariable=self._query).pack(fill=tk.X)
+        self._table_opts = ttk.Frame(sac)
+        self._spin(self._table_opts, "Min |Δφ| to call (dis)conjugate (°)", self._min_conj, 0, 30, 0.5)
         ttk.Label(
-            filt,
-            text="Columns: block, eye, saccade_start_ms, peak_velocity, accel, behavior, "
-            "sync_status (synced/non_synced), sync_pair_id, magnitude, angle",
-            font=("", 8),
-            wraplength=340,
-        ).pack(anchor=tk.W, pady=(4, 0))
-
-        detect = ttk.LabelFrame(left, text="Saccade detection", padding=6)
-        detect.pack(fill=tk.X, pady=4)
-        mode_row = ttk.Frame(detect)
-        mode_row.pack(fill=tk.X, pady=2)
-        ttk.Label(mode_row, text="Mode:", width=24).pack(side=tk.LEFT)
-        ttk.Combobox(
-            mode_row,
-            textvariable=self._detection_mode,
-            values=("velocity", "legacy"),
-            state="readonly",
-            width=14,
-        ).pack(side=tk.LEFT)
-        src_row = ttk.Frame(detect)
-        src_row.pack(fill=tk.X, pady=2)
-        ttk.Label(src_row, text="Eye CSV source:", width=24).pack(side=tk.LEFT)
-        ttk.Combobox(
-            src_row,
-            textvariable=self._eye_data_source,
-            values=("auto", "eye_data_csv", "le_re_df"),
-            state="readonly",
-            width=14,
-        ).pack(side=tk.LEFT)
-        ttk.Label(
-            detect,
-            text="auto prefers left/right_eye_data.csv, then le_df/re_df.csv.",
-            font=("", 8),
-            wraplength=380,
+            self._table_opts,
+            text="Conjugate: both eyes rotate the same way horizontally (same sign of Δφ; "
+            "+φ is nasal for L, temporal for R). Pairs below the minimum stay in Concurrent only.",
+            font=("", 9), foreground="#555", wraplength=380, justify=tk.LEFT,
         ).pack(anchor=tk.W, pady=(2, 0))
 
-        params = ttk.LabelFrame(left, text="Parameters", padding=6)
-        params.pack(fill=tk.X, pady=4)
-        self._spin(params, "± window (ms)", self._half_window, 10, 60000, 10)
-        self._spin(params, "Velocity k×std", self._saccade_threshold, 0.1, 20, 0.1)
-        self._spin(params, "Min saccade frames", self._min_saccade_frames, 1, 100, 1)
-        self._spin(params, "Legacy speed threshold", self._legacy_speed_threshold, 0.1, 50, 0.1)
-        self._spin(params, "Binocular sync window (ms)", self._legacy_sync_diff_ms, 10, 5000, 10)
-        self._spin(params, "Legacy magnitude calib", self._legacy_magnitude_calib, 0.01, 10, 0.01)
-        self._spin(params, "Batch size (get_data)", self._batch_size, 1, 2000, 10)
-        self._spin(params, "Figure DPI", self._dpi, 72, 600, 1)
-        self._spin(params, "Figure width (in)", self._fig_w, 0.5, 20, 0.1)
-        self._spin(params, "Figure height / panel (in)", self._fig_h, 0.5, 20, 0.1)
-        self._spin(params, "Axis label font size", self._label_fs, 4, 24, 0.5)
-        self._spin(params, "Tick font size", self._tick_fs, 4, 24, 0.5)
-        self._spin(params, "SEM alpha (0–1)", self._sem_alpha, 0.02, 1.0, 0.02)
-        ttk.Label(
-            params,
-            text="Velocity: k×std + min frames. Legacy: fixed speed_r threshold. "
-            "Sync window applies to both modes.",
-            font=("", 8),
-            wraplength=380,
-        ).pack(anchor=tk.W, pady=(4, 0))
+        self._detect_opts = ttk.Frame(sac)
+        row = ttk.Frame(self._detect_opts)
+        row.pack(fill=tk.X, pady=2)
+        ttk.Label(row, text="Eye CSV", width=26).pack(side=tk.LEFT)
+        ttk.Combobox(row, textvariable=self._eye_data_source, values=("auto", "eye_data_csv", "le_re_df"),
+                     state="readonly", width=12).pack(side=tk.LEFT)
+        self._velocity_rows = [
+            self._spin(self._detect_opts, "Velocity threshold k×std", self._saccade_threshold, 0.1, 20, 0.1),
+            self._spin(self._detect_opts, "Min saccade frames", self._min_saccade_frames, 1, 100, 1),
+        ]
+        self._legacy_rows = [
+            self._spin(self._detect_opts, "Legacy speed threshold", self._legacy_speed_threshold, 0.1, 50, 0.1),
+            self._spin(self._detect_opts, "Legacy magnitude calib", self._legacy_magnitude_calib, 0.01, 10, 0.01),
+        ]
+        self._spin(self._detect_opts, "Binocular pairing window (ms)", self._sync_diff_ms, 10, 5000, 10)
 
-        traces = ttk.LabelFrame(left, text="Traces (toggle without recompute)", padding=6)
-        traces.pack(fill=tk.X, pady=4)
-        for text, var in (
-            ("Concurrent (binocular pairs)", self._show_concurrent),
-            ("Monocular (L + R unpaired)", self._show_monocular),
-            ("Left (monocular only)", self._show_left),
-            ("Right (monocular only)", self._show_right),
-            ("All (concurrent + monocular)", self._show_all),
+        ttk.Label(sac, text="Filter (pandas query, optional)").pack(anchor=tk.W, pady=(6, 0))
+        ttk.Entry(sac, textvariable=self._query).pack(fill=tk.X)
+        self._query_help = ttk.Label(sac, font=("", 9), foreground="#555", wraplength=380, justify=tk.LEFT)
+        self._query_help.pack(anchor=tk.W, pady=(2, 0))
+
+        # --- LFP
+        lfp = ttk.LabelFrame(left, text="3  LFP", padding=6)
+        lfp.pack(fill=tk.X, pady=4, padx=(0, 6))
+        row = ttk.Frame(lfp)
+        row.pack(fill=tk.X, pady=2)
+        ttk.Label(row, text="Channels", width=26).pack(side=tk.LEFT)
+        ttk.Entry(row, textvariable=self._channels, width=14).pack(side=tk.LEFT)
+        ttk.Label(row, text="all, 1-8, 3,5", foreground="#555").pack(side=tk.LEFT, padx=4)
+        self._spin(lfp, "± window (ms)", self._half_window, 50, 5000, 50)
+        self._spin(lfp, "LFP rate (Hz, 0 = raw)", self._lfp_rate, 0, 20000, 250)
+        ttk.Separator(lfp).pack(fill=tk.X, pady=4)
+        row = ttk.Frame(lfp)
+        row.pack(fill=tk.X, pady=2)
+        ttk.Checkbutton(row, text="Baseline (ms)", variable=self._use_baseline, width=24).pack(side=tk.LEFT)
+        ttk.Spinbox(row, textvariable=self._base_from, from_=-5000, to=5000, increment=50, width=6).pack(side=tk.LEFT)
+        ttk.Label(row, text="to").pack(side=tk.LEFT, padx=3)
+        ttk.Spinbox(row, textvariable=self._base_to, from_=-5000, to=5000, increment=50, width=6).pack(side=tk.LEFT)
+        self._spin(lfp, "Noise filter k (0 = off)", self._noise_k, 0, 50, 0.5)
+        row = ttk.Frame(lfp)
+        row.pack(fill=tk.X, pady=(2, 0))
+        self._apply_btn = ttk.Button(row, text="Apply baseline / noise", command=self._reaverage)
+        self._apply_btn.pack(side=tk.LEFT)
+        ttk.Label(row, text="no re-reading", foreground="#555").pack(side=tk.LEFT, padx=6)
+
+        # --- Run
+        run_row = ttk.Frame(left)
+        run_row.pack(fill=tk.X, pady=6, padx=(0, 6))
+        self._run_btn = ttk.Button(run_row, text="Run", command=self._run)
+        self._run_btn.pack(side=tk.LEFT)
+        self._progress = ttk.Progressbar(run_row, mode="determinate", length=200)
+        self._progress.pack(side=tk.LEFT, padx=8, fill=tk.X, expand=True)
+
+        # --- Traces
+        tr = ttk.LabelFrame(left, text="4  Traces (redraw instantly)", padding=6)
+        tr.pack(fill=tk.X, pady=4, padx=(0, 6))
+        for key, label, desc in TRACE_GROUPS:
+            cb = ttk.Checkbutton(tr, text=label, variable=self._show[key], command=self._redraw)
+            cb.pack(anchor=tk.W)
+            self._trace_checks[key] = cb
+            ttk.Label(tr, text=desc, font=("", 9), foreground="#777").pack(anchor=tk.W, padx=(22, 0))
+
+        # --- Figure & export
+        fig = ttk.LabelFrame(left, text="5  Figure and export", padding=6)
+        fig.pack(fill=tk.X, pady=4, padx=(0, 6))
+        self._spin(fig, "Columns (0 = auto)", self._n_cols, 0, 16, 1, redraw=True)
+        ttk.Checkbutton(fig, text="Same y axis on all panels", variable=self._share_y,
+                        command=self._redraw).pack(anchor=tk.W, pady=2)
+        ttk.Checkbutton(fig, text="More style options", variable=self._style_open,
+                        command=self._toggle_style).pack(anchor=tk.W, pady=2)
+        self._style = ttk.Frame(fig)
+        for label, var, lo, hi, inc in (
+            ("Panel width (in)", self._panel_w, 0.5, 20, 0.1),
+            ("Panel height (in)", self._panel_h, 0.5, 20, 0.1),
+            ("Axis label font", self._label_fs, 4, 24, 0.5),
+            ("Tick font", self._tick_fs, 4, 24, 0.5),
+            ("SEM alpha", self._sem_alpha, 0.0, 1.0, 0.05),
+            ("Export DPI", self._dpi, 72, 600, 1),
+            ("get_data batch size", self._batch_size, 1, 2000, 10),
         ):
-            ttk.Checkbutton(
-                traces,
-                text=text,
-                variable=var,
-                command=self._redraw_from_cache,
-            ).pack(anchor=tk.W)
+            self._spin(self._style, label, var, lo, hi, inc, redraw=True)
+        self._style_anchor = ttk.Frame(fig)
+        self._style_anchor.pack(fill=tk.X)
+        row = ttk.Frame(fig)
+        row.pack(fill=tk.X, pady=(4, 2))
+        ttk.Label(row, text="Plot label", width=12).pack(side=tk.LEFT)
+        ttk.Entry(row, textvariable=self._plot_label).pack(side=tk.LEFT, fill=tk.X, expand=True)
+        self._export_btn = ttk.Button(fig, text="Export PDF + events CSV", command=self._export)
+        self._export_btn.pack(anchor=tk.W, pady=(4, 0))
+        self._export_info = ttk.Label(fig, text="", font=("", 9), foreground="#555", wraplength=380,
+                                      justify=tk.LEFT)
+        self._export_info.pack(anchor=tk.W)
 
-        out = ttk.LabelFrame(left, text="Export (saved under analysis folder / date)", padding=6)
-        out.pack(fill=tk.X, pady=4)
-        ttk.Label(
-            out,
-            text="Preview matches exported PDF exactly. Export saves the figure shown.",
-            font=("", 8),
-            wraplength=380,
-        ).pack(anchor=tk.W, pady=(0, 4))
-        label_row = ttk.Frame(out)
-        label_row.pack(fill=tk.X, pady=2)
-        label_row.columnconfigure(1, weight=1)
-        ttk.Label(label_row, text="Plot label:").grid(row=0, column=0, sticky=tk.W, padx=(0, 6))
-        ttk.Entry(label_row, textvariable=self._plot_label).grid(row=0, column=1, sticky=tk.EW)
-        ttk.Label(
-            out,
-            text="Appended to filename, e.g. …_blocks_015_quiet.pdf",
-            font=("", 8),
-            wraplength=380,
-        ).pack(anchor=tk.W, pady=(0, 4))
-        self._readonly_path_row(out, "Output folder:", self._export_dir)
-        self._readonly_path_row(out, "Main PDF:", self._main_out)
-        self._readonly_path_row(out, "Legend PDF:", self._legend_out)
-
-        actions = ttk.Frame(left)
-        actions.pack(fill=tk.X, pady=8)
-        self._refresh_btn = ttk.Button(actions, text="Refresh plot", command=self._refresh_plot)
-        self._refresh_btn.pack(side=tk.LEFT)
-        self._export_btn = ttk.Button(actions, text="Export PDFs", command=self._export)
-        self._export_btn.pack(side=tk.LEFT, padx=8)
-
-        right = ttk.Frame(paned, padding=4)
-        paned.add(right, weight=3)
-
-        self._plot_frame = ttk.Frame(right)
-        self._plot_frame.pack(fill=tk.BOTH, expand=True)
-        ttk.Label(
-            self._plot_frame,
-            text="Set paths and blocks, then click Refresh plot.",
-            foreground="#666666",
-        ).pack(expand=True)
-
+        # --- Log
         log_frame = ttk.LabelFrame(left, text="Log", padding=4)
-        log_frame.pack(fill=tk.BOTH, expand=False, pady=4)
-        self._log = tk.Text(log_frame, height=7, wrap=tk.WORD, font=("Consolas", 9))
+        log_frame.pack(fill=tk.BOTH, pady=4, padx=(0, 6))
+        self._log = tk.Text(log_frame, height=12, wrap=tk.WORD, font=("Menlo" if IS_MAC else "Consolas", 10))
         self._log.pack(fill=tk.BOTH, expand=True)
         self._gui_log = GuiLoadLog(self._log, self)
         self._gui_log.poll()
 
-    def _path_row(
-        self,
-        parent,
-        label: str,
-        var: tk.StringVar,
-        browse_cmd,
-    ) -> None:
-        row = ttk.Frame(parent)
-        row.pack(fill=tk.X, pady=2)
-        row.columnconfigure(1, weight=1)
-
-        ttk.Label(row, text=label).grid(row=0, column=0, sticky=tk.W, padx=(0, 6))
-        ttk.Entry(row, textvariable=var).grid(row=0, column=1, sticky=tk.EW)
-        if browse_cmd is not None:
-            ttk.Button(row, text="Browse", width=9, command=browse_cmd).grid(
-                row=0, column=2, sticky=tk.E, padx=(6, 0)
-            )
-
-    def _readonly_path_row(self, parent, label: str, var: tk.StringVar) -> None:
-        row = ttk.Frame(parent)
-        row.pack(fill=tk.X, pady=2)
-        ttk.Label(row, text=label, width=18).pack(side=tk.LEFT, anchor=tk.NW)
-        entry = ttk.Entry(row, textvariable=var, state="readonly")
-        entry.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=2)
-        self._readonly_entries[id(var)] = entry
-
-    def _set_readonly_text(self, var: tk.StringVar, value: str) -> None:
-        entry = self._readonly_entries.get(id(var))
-        if entry is not None:
-            entry.configure(state="normal")
-        var.set(value)
-        if entry is not None:
-            entry.configure(state="readonly")
-
-    def _spin(self, parent, label, var, from_, to, inc) -> None:
-        row = ttk.Frame(parent)
-        row.pack(fill=tk.X, pady=2)
-        ttk.Label(row, text=label, width=24).pack(side=tk.LEFT)
-        ttk.Spinbox(row, textvariable=var, from_=from_, to=to, increment=inc, width=10).pack(
-            side=tk.LEFT
+        # --- Plot area (scrolls; figure keeps its own size)
+        self._toolbar_frame = ttk.Frame(right)
+        self._toolbar_frame.pack(side=tk.BOTTOM, fill=tk.X)
+        plot_outer = ttk.Frame(right)
+        plot_outer.pack(fill=tk.BOTH, expand=True)
+        self._plot_scroll, self._plot_inner = _scrollable(plot_outer, horizontal=True)
+        self._placeholder = ttk.Label(
+            self._plot_inner, text="Choose blocks, then Run.", foreground="#666", padding=40
         )
+        self._placeholder.pack()
 
-    def _analysis_root(self) -> Path | None:
-        folder = self._analysis_folder.get().strip()
-        if not folder:
-            return None
-        return Path(folder)
+    def _spin(self, parent, label, var, from_, to, inc, *, redraw: bool = False) -> ttk.Frame:
+        row = ttk.Frame(parent)
+        row.pack(fill=tk.X, pady=2)
+        ttk.Label(row, text=label, width=26).pack(side=tk.LEFT)
+        sp = ttk.Spinbox(row, textvariable=var, from_=from_, to=to, increment=inc, width=8)
+        sp.pack(side=tk.LEFT)
+        if redraw:
+            sp.configure(command=self._redraw)
+            sp.bind("<Return>", lambda _e: self._redraw())
+        return row
 
+    def _toggle_style(self) -> None:
+        if self._style_open.get():
+            self._style.pack(fill=tk.X, after=self._style_anchor)
+        else:
+            self._style.pack_forget()
+
+    def _on_source_change(self) -> None:
+        mode = SOURCES[self._source.get()]
+        self._table_opts.pack_forget()
+        self._detect_opts.pack_forget()
+        if mode == "table":
+            self._table_opts.pack(fill=tk.X, pady=(4, 0))
+            cols = ("eye, peak_velocity, magnitude (°), delta_phi, delta_theta, length, "
+                    "conjugacy, behavior, accel, head_movement")
+        else:
+            self._detect_opts.pack(fill=tk.X, pady=(4, 0))
+            for r in self._velocity_rows:
+                r.pack_forget() if mode == "legacy" else r.pack(fill=tk.X, pady=2)
+            for r in self._legacy_rows:
+                r.pack(fill=tk.X, pady=2) if mode == "legacy" else r.pack_forget()
+            cols = "eye, peak_velocity, accel, behavior, sync_status, magnitude, angle"
+        self._query_help.configure(text=f"Columns: {cols}.  e.g. magnitude > 3 and behavior == 'quiet'")
+        for key in ("Conjugate", "Disconjugate"):
+            self._trace_checks[key].configure(state=tk.NORMAL if mode == "table" else tk.DISABLED)
+
+    # ------------------------------------------------------------------ data
     def _browse_experiment(self) -> None:
         path = filedialog.askdirectory(title="Experiment folder (parent of animal folders)")
         if path:
             self._experiment_path.set(path)
+            self._refresh_animals()
+
+    def _refresh_animals(self) -> None:
+        exp = Path(self._experiment_path.get().strip())
+        if not exp.is_dir():
+            return
+        animals = sorted(p.name for p in exp.iterdir() if p.is_dir() and not p.name.startswith((".", "_")))
+        self._animal_box.configure(values=animals)
+        if self._animal.get() in animals:
             self._scan_blocks()
 
-    def _browse_analysis_folder(self) -> None:
-        path = filedialog.askdirectory(title="Analysis output folder")
-        if path:
-            folder = Path(path)
-            folder.mkdir(parents=True, exist_ok=True)
-            self._analysis_folder.set(str(folder))
-
-    def _ensure_analysis_folder(self) -> Path:
-        folder = self._analysis_root()
-        if folder is not None and folder.is_dir():
-            return folder
-        exp = Path(self._experiment_path.get().strip())
-        animal = self._animal.get().strip()
-        if exp.is_dir() and animal:
-            folder = exp / "_saccade_lfp_analysis" / animal
-            folder.mkdir(parents=True, exist_ok=True)
-            self._analysis_folder.set(str(folder))
-            return folder
-        raise ValueError("Set a valid analysis folder (type a path or use Browse).")
-
-    def _assign_export_paths(self, result: PipelineResult, *, loud: bool = False) -> tuple[Path, Path]:
-        analysis = self._ensure_analysis_folder()
-        plot_label = self._plot_label.get().strip() or None
-        resolved = resolve_export_paths(
-            analysis,
-            result.config.animal,
-            result.block_labels,
-            plot_label=plot_label,
-        )
-        self._export_main_path = resolved.main_path
-        self._export_legend_path = resolved.legend_path
-        self._set_readonly_text(self._export_dir, str(resolved.output_dir))
-        self._set_readonly_text(self._main_out, str(resolved.main_path))
-        self._set_readonly_text(self._legend_out, str(resolved.legend_path))
-        if resolved.collision_warning:
-            self._gui_log.warn(resolved.collision_warning)
-            if loud:
-                messagebox.showwarning("Filename adjusted", resolved.collision_warning)
-        return resolved.main_path, resolved.legend_path
+    def _block_dirs(self) -> dict[str, Path]:
+        root = Path(self._experiment_path.get().strip()) / self._animal.get().strip()
+        out: dict[str, Path] = {}
+        for b in discover_block_numbers(root.parent, root.name):
+            for date in root.iterdir():
+                p = date / f"block_{b}"
+                if p.is_dir():
+                    out[b] = p
+        return out
 
     def _scan_blocks(self) -> None:
-        exp = Path(self._experiment_path.get().strip())
-        animal = self._animal.get().strip()
-        if not exp.is_dir():
-            messagebox.showerror("Error", "Enter or browse to a valid experiment folder.")
-            return
-        if not animal:
-            messagebox.showerror("Error", "Enter an animal name.")
-            return
-
         for w in self._blocks_inner.winfo_children():
             w.destroy()
         self._block_vars.clear()
-
-        blocks = discover_block_numbers(exp, animal)
-        if not blocks:
-            self._gui_log.warn(f"No blocks found under {exp / animal}")
+        self._has_table: dict[str, bool] = {}
+        dirs = self._block_dirs()
+        if not dirs:
+            self._gui_log.warn("No blocks found.")
             return
-
-        for b in blocks:
-            var = tk.BooleanVar(value=False)
+        for b, path in sorted(dirs.items()):
+            table = path / SACCADE_TABLE_RELPATH
+            sync = path / "analysis" / "final_sync_df.csv"
+            if table.is_file():
+                note = "table"
+                if sync.is_file() and sync.stat().st_mtime > table.stat().st_mtime:
+                    note = "table older than sync"
+            else:
+                note = "no saccade table"
+            self._has_table[b] = table.is_file()
+            var = tk.BooleanVar(value=b in self._preselect)
             self._block_vars[b] = var
-            ttk.Checkbutton(self._blocks_inner, text=f"block_{b}", variable=var).pack(
-                anchor=tk.W
-            )
-        self._gui_log.info(f"Found {len(blocks)} block(s) for {animal}")
-
-        try:
-            self._ensure_analysis_folder()
-        except ValueError:
-            pass
+            row = ttk.Frame(self._blocks_inner)
+            row.pack(fill=tk.X)
+            ttk.Checkbutton(row, text=f"block_{b}  {path.parent.name}", variable=var).pack(side=tk.LEFT)
+            color = {"table": "#2a7", "table older than sync": "#c70"}.get(note, "#999")
+            ttk.Label(row, text=note, foreground=color).pack(side=tk.LEFT, padx=6)
+        self._preselect = set()
 
     def _selected_blocks(self) -> list[int]:
         return normalize_block_numbers([b for b, v in self._block_vars.items() if v.get()])
 
-    def _select_all_blocks(self) -> None:
-        for v in self._block_vars.values():
-            v.set(True)
+    def _select_with_table(self) -> None:
+        for b, v in self._block_vars.items():
+            v.set(self._has_table.get(b, False))
 
     def _clear_blocks(self) -> None:
         for v in self._block_vars.values():
             v.set(False)
 
-    def _visible_eyes(self) -> frozenset[EyeKey]:
-        visible: set[EyeKey] = set()
-        if self._show_concurrent.get():
-            visible.add("Concurrent")
-        if self._show_monocular.get():
-            visible.add("Monocular")
-        if self._show_left.get():
-            visible.add("L")
-        if self._show_right.get():
-            visible.add("R")
-        if self._show_all.get():
-            visible.add("All")
-        return frozenset(visible)
+    # ------------------------------------------------------------------ config
+    def _visible(self) -> frozenset[EyeKey]:
+        return frozenset(k for k, v in self._show.items() if v.get())
+
+    def _baseline(self) -> tuple[float, float] | None:
+        if not self._use_baseline.get():
+            return None
+        a, b = float(self._base_from.get()), float(self._base_to.get())
+        if a >= b:
+            raise ValueError("Baseline start must be before its end.")
+        return (a, b)
 
     def _build_config(self) -> PlotConfig:
         exp = Path(self._experiment_path.get().strip())
@@ -517,216 +459,195 @@ class SaccadeLfpApp(tk.Tk):
             raise ValueError("Enter or browse to a valid experiment folder.")
         animal = self._animal.get().strip()
         if not animal:
-            raise ValueError("Enter an animal name.")
+            raise ValueError("Choose an animal.")
         blocks = self._selected_blocks()
         if not blocks:
             raise ValueError("Select at least one block.")
-        electrodes = parse_electrodes(self._electrodes.get())
-        query = self._query.get().strip() or None
-        self._ensure_analysis_folder()
-
+        ch_text = self._channels.get().strip()
+        electrodes = [] if ch_text.lower() == "all" else parse_electrodes(ch_text)
         return PlotConfig(
             experiment_path=exp,
             animal=animal,
             blocks=blocks,
             electrodes=electrodes,
-            query=query,
+            query=self._query.get().strip() or None,
             half_window_ms=float(self._half_window.get()),
             saccade_threshold=float(self._saccade_threshold.get()),
             min_saccade_frames=int(self._min_saccade_frames.get()),
             batch_size=int(self._batch_size.get()),
             dpi=int(self._dpi.get()),
-            figsize=(float(self._fig_w.get()), float(self._fig_h.get())),
+            figsize=(float(self._panel_w.get()), float(self._panel_h.get())),
+            n_cols=int(self._n_cols.get()),
+            share_y=bool(self._share_y.get()),
             label_fontsize=float(self._label_fs.get()),
             tick_fontsize=float(self._tick_fs.get()),
             sem_alpha=float(self._sem_alpha.get()),
-            ep_noise_std_k=float(self._ep_noise_std_k.get()),
-            visible_eyes=self._visible_eyes(),
+            ep_noise_std_k=float(self._noise_k.get()),
+            lfp_rate_hz=float(self._lfp_rate.get()),
+            baseline_ms=self._baseline(),
+            min_conj_deg=float(self._min_conj.get()),
+            visible_eyes=self._visible(),
             plot_label=self._plot_label.get().strip() or None,
-            analysis_folder=self._ensure_analysis_folder(),
-            detection_mode=self._detection_mode.get().strip() or "velocity",
+            analysis_folder=exp / "_saccade_lfp_analysis" / animal,
+            detection_mode=SOURCES[self._source.get()],
             eye_data_source=self._eye_data_source.get().strip() or "auto",
             legacy_speed_threshold=float(self._legacy_speed_threshold.get()),
             legacy_magnitude_calib=float(self._legacy_magnitude_calib.get()),
-            legacy_sync_diff_ms=float(self._legacy_sync_diff_ms.get()),
+            legacy_sync_diff_ms=float(self._sync_diff_ms.get()),
         )
 
-    def _set_busy(self, busy: bool) -> None:
-        self._busy = busy
-        state = tk.DISABLED if busy else tk.NORMAL
-        self._refresh_btn.configure(state=state)
-        self._export_btn.configure(state=state)
-
-    def _close_current_figure(self) -> None:
-        self._current_fig = None
-
-    def _clear_plot_area(self) -> None:
-        if self._toolbar is not None:
-            self._toolbar.destroy()
-            self._toolbar = None
-        if self._canvas is not None:
-            self._canvas.get_tk_widget().destroy()
-            self._canvas = None
-        for w in self._plot_frame.winfo_children():
-            w.destroy()
-
-    def _show_figure(self, fig: Figure) -> None:
-        self._clear_plot_area()
-        self._close_current_figure()
-        self._current_fig = fig
-        self._canvas = FigureCanvasTkAgg(fig, master=self._plot_frame)
-        self._canvas.draw()
-        self._canvas.get_tk_widget().pack(fill=tk.BOTH, expand=True)
-        self._toolbar = NavigationToolbar2Tk(self._canvas, self._plot_frame)
-        self._toolbar.update()
-        self._toolbar.pack(side=tk.BOTTOM, fill=tk.X)
-
-    def _sync_plot_config_from_gui(self) -> None:
-        if self._result is None:
-            return
+    def _sync_style(self) -> None:
         c = self._result.config
         c.dpi = int(self._dpi.get())
-        c.figsize = (float(self._fig_w.get()), float(self._fig_h.get()))
+        c.figsize = (float(self._panel_w.get()), float(self._panel_h.get()))
+        c.n_cols = int(self._n_cols.get())
+        c.share_y = bool(self._share_y.get())
         c.label_fontsize = float(self._label_fs.get())
         c.tick_fontsize = float(self._tick_fs.get())
         c.sem_alpha = float(self._sem_alpha.get())
-        c.visible_eyes = self._visible_eyes()
+        c.visible_eyes = self._visible()
+        c.plot_label = self._plot_label.get().strip() or None
 
-    def _render_preview(self) -> None:
-        if self._result is None:
-            return
-        visible = self._visible_eyes()
-        if not visible:
-            messagebox.showwarning("No traces", "Enable at least one trace to plot.")
-            return
-        self._sync_plot_config_from_gui()
-        fig, self._legend_handles, self._legend_labels = build_figure(
-            self._result, visible_eyes=visible
-        )
-        self._show_figure(fig)
+    # ------------------------------------------------------------------ plotting
+    def _set_busy(self, busy: bool) -> None:
+        self._busy = busy
+        state = tk.DISABLED if busy else tk.NORMAL
+        for b in (self._run_btn, self._export_btn, self._apply_btn):
+            b.configure(state=state)
 
-    def _reapply_noise_filter(self) -> None:
+    def _show_figure(self, fig: Figure) -> None:
+        if self._toolbar is not None:
+            self._toolbar.destroy()
+        for w in self._plot_inner.winfo_children():
+            w.destroy()
+        self._current_fig = fig
+        self._canvas = FigureCanvasTkAgg(fig, master=self._plot_inner)
+        widget = self._canvas.get_tk_widget()
+        w_px, h_px = (int(x) for x in fig.get_size_inches() * fig.dpi)
+        widget.configure(width=w_px, height=h_px)
+        widget.pack(anchor=tk.NW)
+        self._canvas.draw()
+        self._toolbar = NavigationToolbar2Tk(self._canvas, self._toolbar_frame, pack_toolbar=False)
+        self._toolbar.update()
+        self._toolbar.pack(side=tk.LEFT, fill=tk.X)
+        self._plot_scroll.yview_moveto(0)
+
+    def _redraw(self) -> None:
         if self._result is None or self._busy:
-            if self._result is None:
-                messagebox.showinfo("Noise filter", "Refresh the plot first to load trials.")
             return
         try:
-            k = float(self._ep_noise_std_k.get())
-        except tk.TclError:
-            messagebox.showerror("Noise filter", "Enter a numeric k value (0 = off).")
+            self._sync_style()
+            if not self._result.config.visible_eyes:
+                return
+            fig, _, _ = build_figure(self._result, dpi=PREVIEW_DPI)
+            self._show_figure(fig)
+        except Exception as exc:
+            messagebox.showerror("Plot error", str(exc))
+
+    def _reaverage(self) -> None:
+        if self._result is None or self._busy:
             return
-        if k < 0:
-            messagebox.showerror("Noise filter", "k must be >= 0.")
-            return
-        self._result.config.ep_noise_std_k = k
         try:
+            self._result.config.ep_noise_std_k = float(self._noise_k.get())
+            self._result.config.baseline_ms = self._baseline()
             recompute_averages(self._result, self._gui_log)
-        except ValueError as exc:
-            messagebox.showwarning("Noise filter", str(exc))
+        except (ValueError, tk.TclError) as exc:
+            messagebox.showwarning("Apply", str(exc))
             return
-        try:
-            self._render_preview()
-            self._gui_log.info(f"Noise filter applied (k={k:g}).")
-        except Exception as exc:
-            messagebox.showerror("Plot error", str(exc))
+        self._redraw()
+        self._gui_log.info("Re-averaged cached trials.")
 
-    def _redraw_from_cache(self) -> None:
-        if self._result is None or self._busy:
-            return
-        try:
-            self._render_preview()
-        except Exception as exc:
-            messagebox.showerror("Plot error", str(exc))
+    def _update_trace_counts(self) -> None:
+        counts = group_counts(self._result.events_filtered)
+        for key, label, _ in TRACE_GROUPS:
+            self._trace_checks[key].configure(text=f"{label}  (n={counts.get(key, 0)})")
 
-    def _refresh_plot(self) -> None:
+    def _run(self) -> None:
         if self._busy:
             return
         try:
             config = self._build_config()
-        except ValueError as exc:
+        except (ValueError, tk.TclError) as exc:
             messagebox.showerror("Error", str(exc))
             return
 
-        visible = self._visible_eyes()
-        if not visible:
-            messagebox.showwarning("No traces", "Enable at least one trace to plot.")
-            return
+        log = self._gui_log
+        app = self
+
+        class ProgressLog:
+            def info(self, msg: str) -> None:
+                log.info(msg)
+                if msg.startswith("LFP channel ") and "/" in msg:
+                    done, total = msg.split("(")[1].split(",")[0].split("/")
+                    app.after(0, lambda: app._progress.configure(maximum=int(total), value=int(done)))
+
+            def warn(self, msg: str) -> None:
+                log.warn(msg)
 
         def work() -> None:
             captured = io.StringIO()
-            err_msg: str | None = None
+            err: str | None = None
             result: PipelineResult | None = None
             try:
                 with contextlib.redirect_stdout(captured), contextlib.redirect_stderr(captured):
-                    result = run_pipeline(config, self._gui_log)
+                    result = run_pipeline(config, ProgressLog())
             except Exception as exc:
-                err_msg = str(exc)
-                tail = captured.getvalue().strip().splitlines()
-                if tail:
-                    self._gui_log.warn(tail[-1])
+                err = str(exc)
 
             def finish() -> None:
-                if err_msg is not None:
-                    messagebox.showerror("Error", err_msg)
-                    self._gui_log.warn(err_msg)
-                    self._set_busy(False)
+                self._set_busy(False)
+                if err is not None:
+                    self._gui_log.warn(err)
+                    messagebox.showerror("Error", err)
                     return
-                try:
-                    assert result is not None
-                    self._result = result
-                    self._assign_export_paths(result)
-                    self._render_preview()
-                    self._gui_log.info("Plot refreshed.")
-                    if self._export_main_path is not None:
-                        self._gui_log.info(f"Export folder: {self._export_main_path.parent}")
-                except Exception as exc:
-                    finish_err = str(exc)
-                    messagebox.showerror("Error", finish_err)
-                    self._gui_log.warn(finish_err)
-                finally:
-                    self._set_busy(False)
+                self._result = result
+                self._update_trace_counts()
+                self._redraw()
+                self._gui_log.info("Done.")
 
             self.after(0, finish)
 
+        self._log.delete("1.0", tk.END)
+        self._progress.configure(value=0)
         self._set_busy(True)
         threading.Thread(target=work, daemon=True).start()
 
     def _export(self) -> None:
-        if self._busy:
+        if self._busy or self._result is None:
+            if self._result is None:
+                messagebox.showinfo("Export", "Run first.")
             return
-        if self._result is None or self._current_fig is None:
-            messagebox.showinfo("Export", "Refresh the plot first.")
-            return
-        visible = self._visible_eyes()
-        if not visible:
-            messagebox.showwarning("No traces", "Enable at least one trace to plot.")
-            return
-
         try:
-            main_path, legend_path = self._assign_export_paths(self._result, loud=True)
-        except ValueError as exc:
-            messagebox.showerror("Export error", str(exc))
-            return
-
-        try:
-            export_display_figures(
-                self._current_fig,
-                main_path,
-                legend_path,
-                self._legend_handles,
-                self._legend_labels,
+            self._sync_style()
+            c = self._result.config
+            paths = resolve_export_paths(
+                c.analysis_folder, c.animal, self._result.block_labels, plot_label=c.plot_label
             )
+            fig, handles, labels = build_figure(self._result)
+            export_display_figures(fig, paths.main_path, paths.legend_path, handles, labels)
+            events_path = paths.main_path.with_name(paths.main_path.stem + "_events.csv")
+            self._result.events_filtered.to_csv(events_path, index=False)
         except Exception as exc:
             messagebox.showerror("Export error", str(exc))
             return
+        if paths.collision_warning:
+            self._gui_log.warn(paths.collision_warning)
+        self._export_info.configure(text=f"Saved {paths.main_path.name} (+ legend, events) in {paths.output_dir}")
+        self._gui_log.info(f"Exported {paths.main_path}")
 
-        messagebox.showinfo("Export complete", f"Saved:\n{main_path}\n{legend_path}")
-        self._gui_log.info(f"Exported {main_path}")
-        self._gui_log.info(f"Exported {legend_path}")
+
+def parse_args() -> argparse.Namespace:
+    ap = argparse.ArgumentParser(description="Saccade-aligned LFP GUI")
+    ap.add_argument("--experiment-path", default=None)
+    ap.add_argument("--animal", default=None)
+    ap.add_argument("--blocks", nargs="*", default=None)
+    ap.add_argument("--channels", default=None, help="e.g. all, 1-8")
+    ap.add_argument("--run", action="store_true", help="Run immediately with the given blocks.")
+    return ap.parse_args()
 
 
 def main() -> None:
-    app = SaccadeLfpApp()
+    app = SaccadeLfpApp(parse_args())
     app.mainloop()
 
 

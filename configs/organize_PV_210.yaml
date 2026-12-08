@@ -1,0 +1,16 @@
+# Where PV_210's unsorted recordings collect, for
+#   python -m eye_tracking_system_tools.organize --config configs/organize_PV_210.yaml [--apply]
+# On the compute server, add --root /media/sil1/Data/Nimrod/experiments/PV_210
+organize:
+  animal_root: /Volumes/Data/Nimrod/experiments/PV_210
+  unsorted:                      # relative to animal_root, or absolute
+    ep: Unsorted/EP              # Open Ephys session folders  <trial>_YYYY-MM-DD_HH-MM-SS
+    left_eye: Unsorted/RPI_53    # left eye camera, one folder per trial
+    right_eye: Unsorted/RPI_54   # right eye camera
+    arena: Unsorted/PreyTouch_Arena   # <YYYYMMDD>/blockN
+    imu: Unsorted/IMU            # Recording_YY_MM_DD_HH_MM_SS.csv
+  eye_ttl_lines: {left_eye: 8, right_eye: 7}   # OE TTL lines whose rising edges count eye frames
+  min_minutes: 2                 # shorter EP sessions are tests
+  match_window_s: [-5, 120]      # arena / IMU must start this close to the EP start
+  frame_tolerance: 0
+  log_dir: organize_logs         # move logs, under animal_root

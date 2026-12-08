@@ -25,8 +25,10 @@ if str(_SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(_SCRIPT_DIR))
 
 from saccade_lfp_core import (  # noqa: E402
+    TRACE_GROUPS,
     PlotConfig,
     export_figures,
+    parse_electrodes,
     normalize_block_numbers,
     resolve_export_paths,
     run_pipeline,
@@ -61,9 +63,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--electrodes",
         nargs="+",
-        type=int,
-        required=True,
-        help="Open Ephys headstage channel numbers to plot.",
+        default=["all"],
+        help="Headstage channels: numbers, ranges (1-8) or 'all' (default).",
     )
     parser.add_argument(
         "--query",
@@ -112,7 +113,8 @@ def parse_args() -> argparse.Namespace:
         help="Optional separate legend PDF.",
     )
     parser.add_argument("--dpi", type=int, default=300)
-    parser.add_argument("--figsize", type=float, nargs=2, default=(2.4, 1.8))
+    parser.add_argument("--figsize", type=float, nargs=2, default=(2.4, 1.8),
+                        help="Size of one panel (width height, inches).")
     parser.add_argument(
         "--ep-noise-std-k",
         type=float,
@@ -127,10 +129,22 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument(
         "--detection-mode",
-        choices=("velocity", "legacy"),
-        default="velocity",
-        help="Saccade detection: velocity (median+k×std) or legacy (speed_r threshold + sync).",
+        choices=("table", "velocity", "legacy"),
+        default="table",
+        help="Saccade source: table (analysis/saccades/saccade_events.csv from the "
+        "preprocessing GUI, default), velocity (median+k×std) or legacy (speed_r threshold).",
     )
+    parser.add_argument("--lfp-rate-hz", type=float, default=1000.0,
+                        help="Low-pass and decimate trials to this rate (0 = raw).")
+    parser.add_argument("--baseline-ms", type=float, nargs=2, default=(-300.0, -100.0),
+                        help="Per-trial baseline window subtracted before averaging.")
+    parser.add_argument("--no-baseline", action="store_true", help="Do not subtract a baseline.")
+    parser.add_argument("--min-conj-deg", type=float, default=1.0,
+                        help="Table mode: min |delta_phi| in both eyes to call a pair (dis)conjugate.")
+    parser.add_argument("--n-cols", type=int, default=0, help="Panel columns (0 = auto).")
+    parser.add_argument("--share-y", action="store_true", help="Same y range on all panels.")
+    parser.add_argument("--traces", nargs="+", default=None,
+                        help="Trace groups to draw: " + ", ".join(k for k, _, _ in TRACE_GROUPS))
     parser.add_argument(
         "--eye-data-source",
         choices=("auto", "eye_data_csv", "le_re_df"),
@@ -164,7 +178,8 @@ def main() -> int:
         experiment_path=args.experiment_path,
         animal=args.animal,
         blocks=normalize_block_numbers(args.blocks),
-        electrodes=args.electrodes,
+        electrodes=[] if " ".join(args.electrodes).strip().lower() == "all"
+        else parse_electrodes(",".join(args.electrodes)),
         query=args.query,
         half_window_ms=args.half_window_ms,
         saccade_threshold=args.saccade_threshold,
@@ -173,6 +188,12 @@ def main() -> int:
         dpi=args.dpi,
         figsize=tuple(args.figsize),
         ep_noise_std_k=args.ep_noise_std_k,
+        lfp_rate_hz=args.lfp_rate_hz,
+        baseline_ms=None if args.no_baseline else tuple(args.baseline_ms),
+        min_conj_deg=args.min_conj_deg,
+        n_cols=args.n_cols,
+        share_y=args.share_y,
+        visible_eyes=frozenset(args.traces) if args.traces else frozenset(k for k, _, _ in TRACE_GROUPS),
         detection_mode=args.detection_mode,
         eye_data_source=args.eye_data_source,
         legacy_speed_threshold=args.legacy_speed_threshold,

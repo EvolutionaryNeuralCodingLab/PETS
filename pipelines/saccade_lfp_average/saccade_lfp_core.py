@@ -25,14 +25,30 @@ rcParams["ps.fonttype"] = 42
 
 EYE_COLORS = {
     "Concurrent": "#009E73",
+    "Conjugate": "#56B4E9",
+    "Disconjugate": "#E69F00",
     "Monocular": "#CC79A7",
     "L": "#0072B2",
     "R": "#D55E00",
     "All": "#000000",
 }
 
-EyeKey = Literal["Concurrent", "Monocular", "L", "R", "All"]
-DetectionMode = Literal["velocity", "legacy"]
+EyeKey = Literal["Concurrent", "Conjugate", "Disconjugate", "Monocular", "L", "R", "All"]
+DetectionMode = Literal["table", "velocity", "legacy"]
+
+# (key, legend label, description) in display order. Shared by GUI, CLI and README.
+TRACE_GROUPS: list[tuple[EyeKey, str, str]] = [
+    ("Concurrent", "Concurrent", "binocular pairs (one trial per pair, left-eye onset)"),
+    ("Conjugate", "Conjugate", "concurrent pairs, both eyes rotate the same way horizontally"),
+    ("Disconjugate", "Disconjugate", "concurrent pairs, eyes rotate opposite ways horizontally"),
+    ("Monocular", "Monocular", "unpaired saccades, either eye"),
+    ("L", "Left only", "unpaired saccades of the left eye"),
+    ("R", "Right only", "unpaired saccades of the right eye"),
+    ("All", "All", "concurrent pairs + all unpaired"),
+]
+TRACE_LABELS: dict[EyeKey, str] = {k: label for k, label, _ in TRACE_GROUPS}
+
+SACCADE_TABLE_RELPATH = Path("analysis") / "saccades" / "saccade_events.csv"
 
 
 class LoadLog(Protocol):
@@ -84,15 +100,20 @@ class PlotConfig:
     min_saccade_frames: int = 1
     batch_size: int = 200
     dpi: int = 300
-    figsize: tuple[float, float] = (2.4, 1.8)
+    figsize: tuple[float, float] = (2.4, 1.8)  # per panel (width, height), inches
+    n_cols: int = 0  # 0 = automatic (1 column up to 4 channels, else 4)
+    share_y: bool = False
     label_fontsize: float = 9.0
     tick_fontsize: float = 8.0
     sem_alpha: float = 0.15
-    visible_eyes: frozenset[EyeKey] = frozenset({"Concurrent", "Monocular", "L", "R", "All"})
+    visible_eyes: frozenset[EyeKey] = frozenset(k for k, _, _ in TRACE_GROUPS)
     plot_label: str | None = None
     analysis_folder: Path | None = None
     ep_noise_std_k: float = 0.0
-    detection_mode: DetectionMode = "velocity"
+    lfp_rate_hz: float = 1000.0  # trials are low-passed and decimated to this rate; 0 = keep raw
+    baseline_ms: tuple[float, float] | None = (-300.0, -100.0)  # per-trial mean subtracted; None = off
+    min_conj_deg: float = 1.0  # table mode: |delta_phi| both eyes must exceed to call (dis)conjugate
+    detection_mode: DetectionMode = "table"
     eye_data_source: EyeDataSource = "auto"
     legacy_speed_threshold: float = 2.0
     legacy_magnitude_calib: float = 1.0
@@ -130,11 +151,25 @@ def normalize_block_numbers(blocks: list[str | int]) -> list[int]:
     return out
 
 
-def parse_electrodes(text: str) -> list[int]:
-    text = text.strip()
+def parse_electrodes(text: str, available: list[int] | None = None) -> list[int]:
+    """Parse '1,2,5-8' or 'all' (needs ``available``) into channel numbers."""
+    text = text.strip().lower()
     if not text:
         raise ValueError("Provide at least one electrode channel.")
-    return [int(x.strip()) for x in text.replace(" ", "").split(",") if x.strip()]
+    if text == "all":
+        if not available:
+            raise ValueError("'all' needs the recording's channel list.")
+        return sorted(int(c) for c in available)
+    out: list[int] = []
+    for part in text.replace(" ", "").split(","):
+        if not part:
+            continue
+        if "-" in part:
+            a, b = part.split("-", 1)
+            out.extend(range(int(a), int(b) + 1))
+        else:
+            out.append(int(part))
+    return out
 
 
 def discover_block_numbers(experiment_path: Path, animal: str) -> list[str]:
@@ -324,7 +359,98 @@ def prepare_block_legacy(
     )
 
 
+def classify_conjugacy(events: pd.DataFrame, min_abs_dphi_deg: float) -> pd.Series:
+    """Label each concurrent pair by horizontal direction (PETS convention).
+
+    PETS phi is horizontal; +phi is nasal for the left eye and temporal for the right
+    eye, so equal signs of delta_phi mean both eyes rotate the same way about the head's
+    vertical axis (conjugate), and opposite signs mean they converge or diverge.
+    Pairs where either eye moves less than ``min_abs_dphi_deg`` horizontally are 'unclear'.
+    """
+    out = pd.Series(np.nan, index=events.index, dtype=object)
+    pairs = events[events["sync_status"] == "synced"].dropna(subset=["sync_pair_id"])
+    for _, pair in pairs.groupby("sync_pair_id"):
+        left = pair[pair["eye"] == "L"]["delta_phi"]
+        right = pair[pair["eye"] == "R"]["delta_phi"]
+        if left.empty or right.empty:
+            continue
+        dl, dr = float(left.iloc[0]), float(right.iloc[0])
+        if not (np.isfinite(dl) and np.isfinite(dr)):
+            label = "unclear"
+        elif min(abs(dl), abs(dr)) < min_abs_dphi_deg:
+            label = "unclear"
+        else:
+            label = "conjugate" if np.sign(dl) == np.sign(dr) else "disconjugate"
+        out.loc[pair.index] = label
+    return out
+
+
+def prepare_block_table(
+    block, config: PlotConfig, log: LoadLog | None = None
+) -> pd.DataFrame:
+    """Load saccades from the preprocessing GUI (``analysis/saccades/saccade_events.csv``)."""
+    log = log or NullLoadLog()
+    _ensure_block_ep(block)
+    path = Path(block.block_path) / SACCADE_TABLE_RELPATH
+    if not path.is_file():
+        raise FileNotFoundError(
+            f"no saccade table at {path} (run the Saccades step of the preprocessing GUI)"
+        )
+    sync_path = Path(block.block_path) / "analysis" / "final_sync_df.csv"
+    if sync_path.is_file() and sync_path.stat().st_mtime > path.stat().st_mtime:
+        log.warn(
+            f"Block {block.block_num}: saccade table is older than final_sync_df.csv; "
+            "saccade times may predate the current sync."
+        )
+
+    df = pd.read_csv(path)
+    if "bad_detections" in df.columns:
+        bad = df["bad_detections"].astype(str).str.lower().isin(("true", "1"))
+        if bad.any():
+            log.info(f"Block {block.block_num}: dropped {int(bad.sum())} bad detections.")
+        df = df[~bad]
+
+    events = pd.DataFrame(
+        {
+            "block": str(block.block_num),
+            "eye": df["eye"].astype(str).str.upper().str[0],
+            "saccade_start_ms": df["saccade_on_ms"].astype(float),
+            "saccade_end_ms": df["saccade_off_ms"].astype(float),
+            "sync_status": np.where(df["concurrency"] == "concurrent", "synced", "non_synced"),
+            "sync_pair_id": df["Main"],
+        },
+        index=df.index,
+    )
+    extra = (
+        "peak_velocity", "time_to_peak_v", "length", "magnitude_raw_angular",
+        "net_angular_disp", "overall_angle_deg", "delta_theta", "delta_phi",
+        "theta_init_pos", "phi_init_pos", "head_movement",
+    )
+    for col in extra:
+        if col in df.columns:
+            events[col] = df[col]
+    events = events.rename(columns={"magnitude_raw_angular": "magnitude"})
+    events["conjugacy"] = classify_conjugacy(events, config.min_conj_deg)
+
+    acc_df, behavior_df = _block_auxiliary_data(block)
+    t = events["saccade_start_ms"].to_numpy()
+    events["accel"] = [_accel_sum(acc_df, x - 50.0, x + 100.0) for x in t]
+    events["behavior"] = [_behavior_at_time(behavior_df, x) for x in t]
+
+    n_pairs = events.loc[events["sync_status"] == "synced", "sync_pair_id"].nunique()
+    conj = events.drop_duplicates("sync_pair_id")["conjugacy"].value_counts().to_dict()
+    log.info(
+        f"Block {block.block_num}: {len(events)} saccades from table, {n_pairs} concurrent pairs "
+        f"({conj.get('conjugate', 0)} conjugate, {conj.get('disconjugate', 0)} disconjugate, "
+        f"{conj.get('unclear', 0)} unclear), "
+        f"{int((events['sync_status'] == 'non_synced').sum())} monocular."
+    )
+    return events.reset_index(drop=True)
+
+
 def prepare_block(block, config: PlotConfig, log: LoadLog | None = None) -> pd.DataFrame:
+    if config.detection_mode == "table":
+        return prepare_block_table(block, config, log=log)
     if config.detection_mode == "legacy":
         return prepare_block_legacy(
             block,
@@ -369,6 +495,10 @@ def _events_for_trace_group(events: pd.DataFrame, eye: EyeKey) -> pd.DataFrame:
 
     if eye == "Concurrent":
         return concurrent
+    if eye in ("Conjugate", "Disconjugate"):
+        if "conjugacy" not in concurrent.columns:
+            return concurrent.iloc[:0]
+        return concurrent[concurrent["conjugacy"] == eye.lower()]
     if eye == "Monocular":
         return events[mono]
     if eye == "L":
@@ -376,7 +506,7 @@ def _events_for_trace_group(events: pd.DataFrame, eye: EyeKey) -> pd.DataFrame:
     if eye == "R":
         return events[mono & (events["eye"] == "R")]
     if eye == "All":
-        return pd.concat([concurrent, events[mono]], ignore_index=True)
+        return pd.concat([concurrent, events[mono]]).sort_index()  # keep row ids
     return events.iloc[:0]
 
 
@@ -459,6 +589,7 @@ def average_trials(
     bundle: ChannelTrialBundle,
     *,
     std_k: float,
+    baseline_ms: tuple[float, float] | None = None,
 ) -> EyeAverage | None:
     raw_n = int(bundle.trials.shape[0])
     if raw_n == 0:
@@ -471,6 +602,10 @@ def average_trials(
     n = min(trials.shape[1], len(bundle.grid_ms))
     trials = trials[:, :n]
     grid_use = bundle.grid_ms[:n]
+    if baseline_ms is not None:
+        sel = (grid_use >= baseline_ms[0]) & (grid_use < baseline_ms[1])
+        if sel.any():
+            trials = trials - np.nanmean(trials[:, sel], axis=1, keepdims=True)
     mean = np.nanmean(trials, axis=0)
     sem = np.nanstd(trials, axis=0, ddof=1) / np.sqrt(max(1, trials.shape[0]))
     return EyeAverage(
@@ -485,6 +620,15 @@ def average_trials(
         n_trials_removed=n_removed,
     )
 
+def _decimate_trials(trials: np.ndarray, q: int) -> np.ndarray:
+    """Zero-phase FIR low-pass and keep every q-th sample (no time shift)."""
+    if q <= 1 or trials.size == 0:
+        return trials
+    from scipy.signal import decimate
+
+    return decimate(trials, q, ftype="fir", zero_phase=True, axis=1).astype(np.float32)
+
+
 def extract_trial_bundles(
     blocks_by_num: dict[str, object],
     events: pd.DataFrame,
@@ -492,7 +636,9 @@ def extract_trial_bundles(
     *,
     half_window_ms: float,
     batch_size: int,
+    lfp_rate_hz: float = 0.0,
 ) -> list[ChannelTrialBundle]:
+    """Read each needed saccade's LFP snippet once, then sort trials into trace groups."""
     if events.empty:
         return []
 
@@ -500,46 +646,48 @@ def extract_trial_bundles(
     sample_ms = float(oe_rec.sample_ms)
     n_samples = int(round((2.0 * half_window_ms) / sample_ms))
     grid = _time_grid_ms(oe_rec, n_samples, half_window_ms)
+    fs = 1000.0 / sample_ms
+    q = int(round(fs / lfp_rate_hz)) if lfp_rate_hz and lfp_rate_hz < fs else 1
 
-    trace_specs: list[tuple[EyeKey, str]] = [
-        ("Concurrent", "Concurrent"),
-        ("Monocular", "Monocular"),
-        ("L", "Left"),
-        ("R", "Right"),
-        ("All", "All"),
-    ]
+    # Every group is a subset of "All" (concurrent L-onset rows + unpaired rows).
+    needed = _events_for_trace_group(events, "All")
+    if needed.empty:
+        return []
+    rows: dict[object, np.ndarray] = {}
+    for block_num, block_events in needed.groupby("block"):
+        block = blocks_by_num[str(block_num)]
+        part = extract_trials_for_channel(
+            block, block_events, channel, half_window_ms=half_window_ms, batch_size=batch_size
+        )
+        if part.size == 0:
+            continue
+        if part.shape[0] != len(block_events):
+            raise RuntimeError(
+                f"Block {block_num} ch{channel}: got {part.shape[0]} LFP windows for "
+                f"{len(block_events)} saccades"
+            )
+        part = _decimate_trials(part[:, :n_samples], q)
+        for idx, trial in zip(block_events.index, part):
+            rows[idx] = trial
+    if not rows:
+        return []
+    grid_q = grid[::q]
+    n = min(len(grid_q), min(len(t) for t in rows.values()))
 
     bundles: list[ChannelTrialBundle] = []
-    for eye, label in trace_specs:
-        group_events = _events_for_trace_group(events, eye)
-        if group_events.empty:
+    for eye, label, _desc in TRACE_GROUPS:
+        idx = [i for i in _events_for_trace_group(events, eye).index if i in rows]
+        if not idx:
             continue
-        trials_parts: list[np.ndarray] = []
-        for block_num, block_events in group_events.groupby("block"):
-            block = blocks_by_num[str(block_num)]
-            part = extract_trials_for_channel(
-                block,
-                block_events,
-                channel,
-                half_window_ms=half_window_ms,
-                batch_size=batch_size,
-            )
-            if part.size:
-                trials_parts.append(part)
-        if not trials_parts:
-            continue
-        trials = np.vstack(trials_parts)
-        n = min(trials.shape[1], len(grid))
         bundles.append(
             ChannelTrialBundle(
                 channel=channel,
                 eye=eye,
                 label=label,
-                grid_ms=grid[:n],
-                trials=trials[:, :n],
+                grid_ms=grid_q[:n],
+                trials=np.vstack([rows[i][:n] for i in idx]),
             )
         )
-
     return bundles
 
 
@@ -547,12 +695,13 @@ def compute_averages_from_bundles(
     bundles: list[ChannelTrialBundle],
     *,
     std_k: float,
+    baseline_ms: tuple[float, float] | None = None,
     log: LoadLog | None = None,
 ) -> dict[int, list[EyeAverage]]:
     log = log or NullLoadLog()
     channel_averages: dict[int, list[EyeAverage]] = {}
     for bundle in bundles:
-        avg = average_trials(bundle, std_k=std_k)
+        avg = average_trials(bundle, std_k=std_k, baseline_ms=baseline_ms)
         if avg is None:
             continue
         if std_k > 0 and avg.n_trials_removed:
@@ -564,35 +713,14 @@ def compute_averages_from_bundles(
     return channel_averages
 
 
-def compute_eye_averages(
-    blocks_by_num: dict[str, object],
-    events: pd.DataFrame,
-    channel: int,
-    *,
-    half_window_ms: float,
-    batch_size: int,
-    ep_noise_std_k: float = 0.0,
-    log: LoadLog | None = None,
-) -> tuple[list[ChannelTrialBundle], list[EyeAverage]]:
-    bundles = extract_trial_bundles(
-        blocks_by_num,
-        events,
-        channel,
-        half_window_ms=half_window_ms,
-        batch_size=batch_size,
-    )
-    avgs = compute_averages_from_bundles(bundles, std_k=ep_noise_std_k, log=log).get(
-        channel, []
-    )
-    return bundles, avgs
-
-
 def recompute_averages(result: PipelineResult, log: LoadLog | None = None) -> PipelineResult:
-    """Re-average cached trials (e.g. after changing noise threshold)."""
+    """Re-average cached trials (after changing the noise filter or baseline)."""
     log = log or NullLoadLog()
-    std_k = result.config.ep_noise_std_k
     channel_averages = compute_averages_from_bundles(
-        result.trial_bundles, std_k=std_k, log=log
+        result.trial_bundles,
+        std_k=result.config.ep_noise_std_k,
+        baseline_ms=result.config.baseline_ms,
+        log=log,
     )
     if not channel_averages:
         raise ValueError("No trials remain after applying the EP noise filter.")
@@ -600,7 +728,14 @@ def recompute_averages(result: PipelineResult, log: LoadLog | None = None) -> Pi
     return result
 
 
+def group_counts(events: pd.DataFrame) -> dict[EyeKey, int]:
+    """Number of trials each trace group would get from these events."""
+    return {eye: len(_events_for_trace_group(events, eye)) for eye, _, _ in TRACE_GROUPS}
+
+
 def run_pipeline(config: PlotConfig, log: LoadLog | None = None) -> PipelineResult:
+    import time
+
     log = log or NullLoadLog()
     block_nums = normalize_block_numbers(config.blocks)
     block_labels = [f"{b:03d}" for b in block_nums]
@@ -619,7 +754,8 @@ def run_pipeline(config: PlotConfig, log: LoadLog | None = None) -> PipelineResu
     blocks_by_num = {str(b.block_num): b for b in blocks}
     event_parts: list[pd.DataFrame] = []
     for block in blocks:
-        log.info(f"Detecting saccades in block {block.block_num}...")
+        verb = "Loading" if config.detection_mode == "table" else "Detecting"
+        log.info(f"{verb} saccades in block {block.block_num}...")
         try:
             event_parts.append(prepare_block(block, config, log=log))
         except Exception as exc:
@@ -629,30 +765,41 @@ def run_pipeline(config: PlotConfig, log: LoadLog | None = None) -> PipelineResu
         raise ValueError("No saccade events collected from the selected blocks.")
 
     events = pd.concat(event_parts, ignore_index=True)
-    log.info(f"Detected {len(events)} saccades before filtering.")
+    log.info(f"{len(events)} saccades before filtering.")
     events_filtered = filter_events(events, config.query)
-    log.info(f"{len(events_filtered)} saccades after filter.")
+    if config.query:
+        log.info(f"{len(events_filtered)} saccades after filter.")
     if events_filtered.empty:
         raise ValueError("No saccades left after applying the query filter.")
+    counts = group_counts(events_filtered)
+    log.info("Trials per group: " + ", ".join(f"{TRACE_LABELS[k]} {v}" for k, v in counts.items()))
+
+    channels = config.electrodes
+    if not channels:
+        channels = sorted(int(c) for c in next(iter(blocks_by_num.values())).oe_rec.channelNumbers)
+        config.electrodes = channels
 
     channel_averages: dict[int, list[EyeAverage]] = {}
     all_bundles: list[ChannelTrialBundle] = []
-    for ch in config.electrodes:
-        log.info(f"Extracting LFP for channel {ch}...")
-        bundles, avgs = compute_eye_averages(
+    t0 = time.time()
+    for i, ch in enumerate(channels):
+        bundles = extract_trial_bundles(
             blocks_by_num,
             events_filtered,
             ch,
             half_window_ms=config.half_window_ms,
             batch_size=config.batch_size,
-            ep_noise_std_k=config.ep_noise_std_k,
-            log=log,
+            lfp_rate_hz=config.lfp_rate_hz,
         )
+        avgs = compute_averages_from_bundles(
+            bundles, std_k=config.ep_noise_std_k, baseline_ms=config.baseline_ms, log=log
+        ).get(ch, [])
         all_bundles.extend(bundles)
         if avgs:
             channel_averages[ch] = avgs
         else:
             log.warn(f"No trials for channel {ch}")
+        log.info(f"LFP channel {ch} done ({i + 1}/{len(channels)}, {time.time() - t0:.0f}s)")
 
     if not channel_averages:
         raise ValueError("No LFP data extracted for the selected electrodes.")
@@ -667,7 +814,6 @@ def run_pipeline(config: PlotConfig, log: LoadLog | None = None) -> PipelineResu
         blocks_by_num=blocks_by_num,
     )
 
-
 def _style_axis(ax, *, ylabel: str, label_fontsize: float, tick_fontsize: float) -> None:
     ax.axvline(0, color="#bbbbbb", linestyle=":", linewidth=0.7, zorder=0)
     ax.set_xlabel("Time from saccade onset (ms)", fontsize=label_fontsize)
@@ -680,12 +826,23 @@ def _style_axis(ax, *, ylabel: str, label_fontsize: float, tick_fontsize: float)
     ax.grid(False)
 
 
+def _grid_shape(n: int, n_cols: int) -> tuple[int, int]:
+    if n_cols <= 0:
+        n_cols = 1 if n <= 4 else 4
+    n_cols = max(1, min(n_cols, n))
+    return int(np.ceil(n / n_cols)), n_cols
+
+
 def build_figure(
     result: PipelineResult,
     *,
     visible_eyes: frozenset[EyeKey] | None = None,
+    dpi: float | None = None,
 ) -> tuple[Figure, list, list]:
-    """Build matplotlib figure; returns (fig, legend_handles, legend_labels)."""
+    """Build the figure: one panel per channel in a grid; returns (fig, handles, labels).
+
+    The legend (with n per trace) is drawn once, in the first panel.
+    """
     config = result.config
     visible = visible_eyes if visible_eyes is not None else config.visible_eyes
     channel_averages = result.channel_averages
@@ -694,30 +851,25 @@ def build_figure(
 
     channels = list(channel_averages.keys())
     n = len(channels)
-    fig_w, fig_h_each = config.figsize
-    fig_h = fig_h_each * n if n > 1 else fig_h_each
-    fig = Figure(figsize=(fig_w, fig_h), dpi=config.dpi)
-    axes_flat = []
-    for i in range(n):
-        share = axes_flat[0] if axes_flat else None
-        ax = fig.add_subplot(n, 1, i + 1, sharex=share)
-        axes_flat.append(ax)
+    n_rows, n_cols = _grid_shape(n, config.n_cols)
+    w, h = config.figsize
+    fig = Figure(figsize=(w * n_cols, h * n_rows), dpi=dpi or config.dpi, layout="constrained")
+    axes = fig.subplots(n_rows, n_cols, sharex=True, sharey=config.share_y, squeeze=False)
 
     legend_handles: list = []
     legend_labels: list[str] = []
-    seen_eyes: set[EyeKey] = set()
+    order = {k: i for i, (k, _, _) in enumerate(TRACE_GROUPS)}
 
-    for ax, ch in zip(axes_flat, channels):
-        for avg in channel_averages[ch]:
+    for i, ch in enumerate(channels):
+        ax = axes[i // n_cols][i % n_cols]
+        for avg in sorted(channel_averages[ch], key=lambda a: order.get(a.eye, 99)):
             if avg.eye not in visible:
                 continue
-            label = f"{avg.label} (n={avg.n_trials})"
             (line,) = ax.plot(
                 avg.grid_ms,
                 avg.mean,
                 color=avg.color,
-                linewidth=1.5 if avg.eye in ("All", "Concurrent", "Monocular") else 1.2,
-                label=label,
+                linewidth=1.3 if avg.eye in ("All", "Concurrent", "Monocular") else 1.0,
                 zorder=3,
             )
             ax.fill_between(
@@ -729,25 +881,32 @@ def build_figure(
                 linewidth=0,
                 zorder=2,
             )
-            if avg.eye not in seen_eyes:
+            if i == 0:
                 legend_handles.append(line)
-                legend_labels.append(label)
-                seen_eyes.add(avg.eye)
-        ax.set_title(f"HS channel {ch}", fontsize=config.tick_fontsize, loc="left")
+                legend_labels.append(f"{avg.label} (n={avg.n_trials})")
+        ax.set_title(f"ch {ch}", fontsize=config.tick_fontsize, loc="left", pad=2)
         _style_axis(
             ax,
-            ylabel="LFP (µV)",
+            ylabel="LFP (µV)" if i % n_cols == 0 else "",
             label_fontsize=config.label_fontsize,
             tick_fontsize=config.tick_fontsize,
         )
-        if visible:
-            ax.legend(
-                fontsize=max(6.0, config.tick_fontsize - 1.0),
-                frameon=False,
-                loc="upper right",
-            )
+        if i // n_cols != n_rows - 1 and i + n_cols < n:
+            ax.set_xlabel("")
+    for j in range(n, n_rows * n_cols):
+        axes[j // n_cols][j % n_cols].axis("off")
+    if legend_handles:
+        axes[0][0].legend(
+            legend_handles,
+            legend_labels,
+            fontsize=max(5.0, config.tick_fontsize - 2.0),
+            frameon=False,
+            loc="upper right",
+        )
 
     subtitle = f"{config.animal}  blocks {', '.join(result.block_labels)}"
+    if config.detection_mode == "table":
+        subtitle += "  (preprocessing saccade table)"
     if config.query:
         subtitle += f"  filter: {config.query}"
     if config.detection_mode == "legacy":
@@ -755,12 +914,18 @@ def build_figure(
             f"  legacy thr={config.legacy_speed_threshold:g}"
             f" sync±{config.legacy_sync_diff_ms:g}ms"
         )
-    elif "sync_status" in result.events.columns:
+    elif config.detection_mode == "velocity":
         subtitle += f"  sync±{config.legacy_sync_diff_ms:g}ms"
+    if config.baseline_ms is not None:
+        subtitle += f"  baseline {config.baseline_ms[0]:g}..{config.baseline_ms[1]:g} ms"
     if config.ep_noise_std_k > 0:
         subtitle += f"  EP noise k={config.ep_noise_std_k:g}"
-    fig.suptitle(subtitle, fontsize=config.label_fontsize + 1, y=0.995)
-    fig.tight_layout(rect=(0, 0, 1, 0.96))
+    import textwrap
+
+    chars = max(30, int(w * n_cols * 72 / (0.55 * config.label_fontsize)))
+    lines = textwrap.wrap(subtitle, chars)
+    fig.set_size_inches(w * n_cols, h * n_rows + 0.18 * len(lines))
+    fig.suptitle("\n".join(lines), fontsize=config.label_fontsize)
     return fig, legend_handles, legend_labels
 
 

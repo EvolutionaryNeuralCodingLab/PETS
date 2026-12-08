@@ -1,0 +1,30 @@
+# 2026-12-06T10:24:44.612Z
+S=/private/tmp/claude-501/s/238741220207/scratchpad; <heredoc>
+~/miniforge3/envs/eye_repo_mac/bin/python $S/survey.py 2>&1 | tail -40
+
+# 2026-12-06T10:24:49.378Z
+S=/private/tmp/claude-501/s/238741220207/scratchpad; sed -i '' 's|    s=pd.read_csv(bp/"analysis/saccades/saccade_synced.csv")|    p=bp/"analysis/saccades/saccade_synced.csv"\n    if not p.exists(): print("skip",b); continue\n    s=pd.read_csv(p)|' $S/survey.py; ls /Volumes/Data/Nimrod/experiments/PV_210/2026_12_03/block_012/analysis | grep -v superseded | tr '\n' ' '; echo; ~/miniforge3/envs/eye_repo_mac/bin/python $S/survey.py 2>&1 | tail -30
+
+# 2026-12-06T10:25:12.457Z
+S=/private/tmp/claude-501/s/238741220207/scratchpad; <heredoc>
+~/miniforge3/envs/eye_repo_mac/bin/python $S/peri.py 2>&1 | tail -25
+
+# 2026-12-06T10:26:22.904Z
+<heredoc>
+~/miniforge3/envs/eye_repo_mac/bin/python /private/tmp/claude-501/s/238741220207/scratchpad/bars.py && echo ok
+
+# 2026-12-06T11:16:05.900Z
+S=/private/tmp/claude-501/s/238741220207/scratchpad; <heredoc>
+~/miniforge3/envs/eye_repo_mac/bin/python $S/synccheck.py 2>&1 | tail -40
+
+# 2026-12-06T11:16:33.532Z
+S=/private/tmp/claude-501/s/238741220207/scratchpad; <heredoc>
+~/miniforge3/envs/eye_repo_mac/bin/python $S/bad.py
+
+# 2026-12-06T11:16:50.565Z
+S=/private/tmp/claude-501/s/238741220207/scratchpad; <heredoc>
+~/miniforge3/envs/eye_repo_mac/bin/python $S/imu.py 2>&1 | tail -30
+
+# 2026-12-06T11:17:24.811Z
+S=/private/tmp/claude-501/s/238741220207/scratchpad; <heredoc>
+~/miniforge3/envs/eye_repo_mac/bin/python $S/imu2.py 2>&1 | tail -20

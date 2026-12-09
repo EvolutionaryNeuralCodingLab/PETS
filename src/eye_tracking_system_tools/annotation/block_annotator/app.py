@@ -35,6 +35,14 @@ from eye_tracking_system_tools.annotation.block_annotator.persistence import (
 from eye_tracking_system_tools.annotation.block_annotator.playback_controller import (
     PlaybackController,
 )
+from eye_tracking_system_tools.annotation.block_annotator.position_qc_review import (
+    CORR_COLOR,
+    DECISION_KEYS,
+    ORIG_COLOR,
+    PositionQcPanel,
+    load_review,
+    timeline_index_for_frame,
+)
 from eye_tracking_system_tools.annotation.block_annotator.trace_widget import TraceWidget
 from eye_tracking_system_tools.annotation.block_annotator.video_widget import VideoPanel
 
@@ -132,8 +140,11 @@ class BlockAnnotatorWindow(QtWidgets.QMainWindow):
         output_folder: Path,
         config_path: Path | None,
         block_path: Path | None = None,
+        qc_review: Path | None = None,
     ):
         super().__init__()
+        self._qc_review = None
+        self._qc_loop: tuple[int, int] | None = None
         self.setWindowTitle("PETS Block Annotator")
         self._output_folder = Path(output_folder)
         self._config_path = config_path
@@ -149,7 +160,9 @@ class BlockAnnotatorWindow(QtWidgets.QMainWindow):
         self._build_ui()
         self._wire_signals()
 
-        if block_path is not None:
+        if qc_review is not None:
+            self.open_qc_review(Path(qc_review), block_path=block_path)
+        elif block_path is not None:
             self._load_block_path(Path(block_path))
         else:
             self.statusBar().showMessage(
@@ -175,8 +188,8 @@ class BlockAnnotatorWindow(QtWidgets.QMainWindow):
         self._btn_jump_back = QtWidgets.QPushButton("◀◀")
         self._btn_jump_fwd = QtWidgets.QPushButton("▶▶")
         self._speed = QtWidgets.QDoubleSpinBox()
-        self._speed.setRange(0.25, 4.0)
-        self._speed.setSingleStep(0.25)
+        self._speed.setRange(0.05, 4.0)
+        self._speed.setSingleStep(0.05)
         self._speed.setValue(1.0)
         self._slider = QtWidgets.QSlider(QtCore.Qt.Orientation.Horizontal)
         self._slider.setMinimum(0)
@@ -280,6 +293,7 @@ class BlockAnnotatorWindow(QtWidgets.QMainWindow):
         file_menu = self.menuBar().addMenu("File")
         file_menu.addAction("Open block…", self._menu_open_block)
         file_menu.addAction("Change output folder…", self._menu_output_folder)
+        file_menu.addAction("Open position QC review…", self._menu_open_qc_review)
         file_menu.addSeparator()
         file_menu.addAction("Add event type…", self._menu_add_event_type)
         file_menu.addSeparator()
@@ -287,6 +301,15 @@ class BlockAnnotatorWindow(QtWidgets.QMainWindow):
 
         help_menu = self.menuBar().addMenu("Help")
         help_menu.addAction("Keyboard shortcuts…", self._show_keyboard_help)
+
+        self._qc_panel = PositionQcPanel()
+        self._qc_dock = QtWidgets.QDockWidget("Position QC review", self)
+        self._qc_dock.setWidget(self._qc_panel)
+        self.addDockWidget(QtCore.Qt.DockWidgetArea.RightDockWidgetArea, self._qc_dock)
+        self._qc_dock.hide()
+        self._qc_panel.seek_frame.connect(self._qc_seek_frame)
+        self._qc_panel.loop_changed.connect(self._qc_set_loop)
+        self._qc_panel.keypoints_toggled.connect(self._qc_apply_keypoints)
 
         self.statusBar().showMessage("Ready")
         self._setup_shortcuts()
@@ -362,6 +385,8 @@ class BlockAnnotatorWindow(QtWidgets.QMainWindow):
         self._playback.set_index(value)
 
     def _on_index(self, index: int) -> None:
+        if self._qc_loop_wrap(index):
+            return
         self._slider.blockSignals(True)
         self._slider.setValue(index)
         self._slider.blockSignals(False)
@@ -588,6 +613,97 @@ class BlockAnnotatorWindow(QtWidgets.QMainWindow):
             8000,
         )
 
+    # ------------------------------------------------------------ position QC review
+    def _menu_open_qc_review(self) -> None:
+        path = QtWidgets.QFileDialog.getExistingDirectory(self, "Position QC run folder (rerun_from_dlc)")
+        if path:
+            self.open_qc_review(Path(path))
+
+    def open_qc_review(self, path: Path, block_path: Path | None = None) -> None:
+        try:
+            review = load_review(path)
+        except Exception as e:  # noqa: BLE001 - shown to the user
+            QtWidgets.QMessageBox.critical(self, "Position QC review", str(e))
+            return
+        want = Path(block_path) if block_path else review.block_path
+        if self._session is None or Path(self._session.block_path).resolve() != want.resolve():
+            self._load_block_path(want)
+        if self._session is None:
+            return
+        self._qc_review = review
+        orig, corr = review.overlay_tables()
+        panel = self._left_panel if review.eye == "left" else self._right_panel
+        other = self._right_panel if review.eye == "left" else self._left_panel
+        panel.set_extra_overlays([(orig, "eye_frame", ORIG_COLOR), (corr, "eye_frame", CORR_COLOR)])
+        other.set_extra_overlays(None)
+        other.set_keypoints(None)
+        # the block's own ellipse would be a third one, from older files: off while reviewing
+        (self._le_ann if review.eye == "left" else self._re_ann).setChecked(False)
+        self._qc_dock.show()
+        self._qc_panel.set_review(review)
+        self._qc_apply_keypoints(self._qc_panel.keypoints_shown())
+        self.statusBar().showMessage(f"Position QC review: {review.n} segments from {review.folder}", 0)
+
+    def _qc_apply_keypoints(self, show: bool) -> None:
+        if self._qc_review is None:
+            return
+        panel = self._left_panel if self._qc_review.eye == "left" else self._right_panel
+        kp = None
+        if show:
+            self.statusBar().showMessage("Reading DLC points…", 0)
+            QtWidgets.QApplication.processEvents()
+            kp = self._qc_review.keypoints()
+            if kp is None:
+                self.statusBar().showMessage(f"No DLC csv found: {self._qc_review.dlc_csv}", 0)
+        panel.set_keypoints(kp)
+        self._update_frame()
+
+    def _qc_frames(self):
+        return self._session.final_sync_df[self._qc_review.frame_col].to_numpy(dtype=float)
+
+    def _qc_seek_frame(self, frame: int) -> None:
+        if self._session is None or self._qc_review is None:
+            return
+        self._playback.pause()
+        self._playback.set_index(timeline_index_for_frame(self._qc_frames(), int(frame)))
+
+    def _qc_set_loop(self, span) -> None:
+        self._qc_loop = None if span is None else (int(span[0]), int(span[1]))
+
+    def _qc_loop_wrap(self, index: int) -> bool:
+        """While playing a looped segment, jump back to its start once past its end."""
+        if self._qc_loop is None or self._qc_review is None or not self._playback.playing:
+            return False
+        f = self._session.final_sync_df[self._qc_review.frame_col].iloc[index]
+        if not np.isfinite(f):
+            return False
+        first, last = self._qc_loop
+        frames = self._qc_frames()
+        if self._playback.forward and f > last:
+            self._playback.set_index(timeline_index_for_frame(frames, first))
+            return True
+        if not self._playback.forward and f < first:
+            self._playback.set_index(timeline_index_for_frame(frames, last))
+            return True
+        return False
+
+    def _qc_key(self, text: str, action) -> None:
+        """Review keys act only with a review open; typed into a text field, they stay text."""
+        w = QtWidgets.QApplication.focusWidget()
+        if isinstance(w, QtWidgets.QLineEdit):
+            w.insert(text)
+            return
+        if isinstance(w, QtWidgets.QAbstractSpinBox):
+            w.findChild(QtWidgets.QLineEdit).insert(text)
+            return
+        if self._qc_review is not None:
+            action()
+
+    def closeEvent(self, event) -> None:
+        if self._qc_review is not None and self._qc_review.counts()["pending"] < self._qc_review.n:
+            self._qc_panel.save()
+        super().closeEvent(event)
+
     def _setup_shortcuts(self) -> None:
         def bind(key, slot):
             sc = QtGui.QShortcut(QtGui.QKeySequence(key), self)
@@ -601,6 +717,11 @@ class BlockAnnotatorWindow(QtWidgets.QMainWindow):
         bind(QtCore.Qt.Key.Key_BraceRight, self._step_forward_jump)
         bind(QtCore.Qt.Key.Key_R, self._toggle_reverse_play)
         bind(QtCore.Qt.Key.Key_M, self._mark_event_shortcut)
+        for key, dec in DECISION_KEYS.items():
+            bind(key, lambda k=key, d=dec: self._qc_key(k, lambda: self._qc_panel.decide(d)))
+        bind(QtCore.Qt.Key.Key_K, lambda: self._qc_key("k", self._qc_panel.toggle_keypoints))
+        bind(QtCore.Qt.Key.Key_Comma, lambda: self._qc_key(",", lambda: self._qc_panel.step(-1)))
+        bind(QtCore.Qt.Key.Key_Period, lambda: self._qc_key(".", lambda: self._qc_panel.step(+1)))
 
     def _show_keyboard_help(self) -> None:
         jump = self._jump_step.value()
@@ -613,6 +734,11 @@ class BlockAnnotatorWindow(QtWidgets.QMainWindow):
 <tr><td><b>{{</b> (Shift+[)</td><td>Step back {jump} rows (jump size spinbox)</td></tr>
 <tr><td><b>}}</b> (Shift+])</td><td>Step forward {jump} rows</td></tr>
 <tr><td><b>M</b></td><td>Mark event (current type and range)</td></tr>
+<tr><td colspan=2><i>Position QC review</i></td></tr>
+<tr><td><b>1 / 2 / 3</b></td><td>Keep original / take correction / remove the segment</td></tr>
+<tr><td><b>0</b></td><td>Back to pending</td></tr>
+<tr><td><b>, / .</b></td><td>Previous / next segment</td></tr>
+<tr><td><b>K</b></td><td>DLC points on / off (yellow = low likelihood, blue = high)</td></tr>
 </table>
 <p>Arrow keys are not bound; use <b>[</b> / <b>]</b> for single steps.</p>
 """
@@ -669,6 +795,12 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument("--config", type=Path, default=None, help="Config YAML path")
     parser.add_argument(
+        "--qc-review",
+        type=Path,
+        default=None,
+        help="rerun_from_dlc run folder: review its Position QC segments (block taken from it)",
+    )
+    parser.add_argument(
         "--dialog",
         action="store_true",
         help="Show startup dialog even when --block and --output are set",
@@ -683,6 +815,10 @@ def main(argv: list[str] | None = None) -> None:
     output_folder: Path | None = args.output
     config_path: Path | None = args.config
     block_path: Path | None = args.block
+
+    if args.qc_review is not None and block_path is None and not args.dialog:
+        block_path = load_review(args.qc_review).block_path
+        output_folder = output_folder or Path(args.qc_review)
 
     if args.dialog or output_folder is None or block_path is None:
         dlg = StartupDialog()
@@ -700,7 +836,7 @@ def main(argv: list[str] | None = None) -> None:
 
     assert output_folder is not None and block_path is not None
 
-    win = BlockAnnotatorWindow(output_folder, config_path, block_path)
+    win = BlockAnnotatorWindow(output_folder, config_path, block_path, qc_review=args.qc_review)
     win.resize(1280, 900)
     win.show()
     sys.exit(app.exec())

@@ -2396,6 +2396,53 @@ class BlockSync:
     # ============================================================================
     # [USED IN SYNC PIPELINE] These methods are used in the downstream pipeline
 
+    def fit_eye_from_dlc(self, eye, dlc_path=None, threshold=0.95):
+        """Fit one eye's ellipses from its DLC csv and merge them onto the sync table.
+
+        Returns ``(eye_df, fit_report, dlc_csv_path)``; ``eye_df`` is what ``le_df``/``re_df``
+        hold right after ``read_dlc_data`` (before jitter correction), with ``ms_axis``.
+        Also sets ``le_csv``/``re_csv`` and ``le_ellipses``/``re_ellipses``.
+        """
+        if eye not in ("left", "right"):
+            raise ValueError(f"eye must be 'left' or 'right', got {eye!r}")
+        folder = self.l_e_path if eye == "left" else self.r_e_path
+        path = resolve_dlc_csv(folder, dlc_path)
+        csv = pd.read_csv(path, header=1, low_memory=False)
+
+        from eye_tracking_system_tools.preprocessing.pupil_perimeter import (
+            perimeter_summary,
+            read_pupil_perimeters,
+        )
+
+        # analysis_path is ``block/analysis``; tolerate stub BlockSync objects in tests
+        block_root = getattr(self, "block_path", None)
+        if block_root is None and getattr(self, "analysis_path", None) is not None:
+            block_root = Path(self.analysis_path).parent
+        peri = None
+        if block_root is not None:
+            peri = read_pupil_perimeters(block_root).get(eye)
+            if peri is not None:
+                print(f"Applying saved pupil perimeter on {eye} DLC fit: {perimeter_summary(peri)}")
+
+        stats: dict = {}
+        ellipses = self.eye_tracking_analysis(csv, threshold, fit_report=stats, perimeter=peri)
+
+        frame_col, other = ("L_eye_frame", "R_eye_frame") if eye == "left" else ("R_eye_frame", "L_eye_frame")
+        eye_df = None
+        try:
+            eye_df = self.final_sync_df.drop(labels=['Arena_frame', other], axis=1)
+        except AttributeError:
+            print('Missing something, probably final_sync_df, have you gone through manual sync?')
+        if eye_df is not None:
+            # use frame numbers as the hooks to merge data and frame-timestamp relationships
+            eye_df = eye_df.merge(ellipses, left_on=frame_col, right_index=True, how='left')
+            eye_df['ms_axis'] = eye_df['Arena_TTL'] / (self.sample_rate / 1000)
+        if eye == "left":
+            self.le_csv, self.le_ellipses = csv, ellipses
+        else:
+            self.re_csv, self.re_ellipses = csv, ellipses
+        return eye_df, stats, path
+
     def read_dlc_data(
         self,
         threshold_to_use=0.95,
@@ -2403,10 +2450,20 @@ class BlockSync:
         overwrite=False,
         le_dlc_path=None,
         re_dlc_path=None,
+        threshold_left=None,
+        threshold_right=None,
     ):
         """
         Method to read and analyze the dlc files and fit ellipses to create the le/re ellipses attributes of the block
+
+        :param threshold_to_use: DLC likelihood cutoff for both eyes (a keypoint is used when its
+            likelihood is strictly above it)
+        :param threshold_left / threshold_right: per-eye cutoffs; each falls back to
+            ``threshold_to_use`` when None. A hazy camera can give one eye systematically lower
+            likelihoods for correctly placed points (PV_210 left eye, 2026-12-09).
         """
+        thr_l = threshold_to_use if threshold_left is None else threshold_left
+        thr_r = threshold_to_use if threshold_right is None else threshold_right
         # if the dataframes already exist, read them
         if ((self.analysis_path / 're_df.csv').exists()
                 and (self.analysis_path / 'le_df.csv').exists()
@@ -2422,64 +2479,14 @@ class BlockSync:
             print('eye dataframes loaded from analysis folder')
             return
 
-        le_path = resolve_dlc_csv(self.l_e_path, le_dlc_path)
-        re_path = resolve_dlc_csv(self.r_e_path, re_dlc_path)
+        self.le_df, le_stats, le_path = self.fit_eye_from_dlc("left", le_dlc_path, thr_l)
+        self.re_df, re_stats, re_path = self.fit_eye_from_dlc("right", re_dlc_path, thr_r)
         self.le_dlc_path = le_path
         self.re_dlc_path = re_path
-        self.le_csv = pd.read_csv(le_path, header=1, low_memory=False)
-        self.re_csv = pd.read_csv(re_path, header=1, low_memory=False)
-
-        from eye_tracking_system_tools.preprocessing.pupil_perimeter import (
-            perimeter_summary,
-            read_pupil_perimeters,
-        )
-
-        # analysis_path is ``block/analysis``; tolerate stub BlockSync objects in tests
-        block_root = getattr(self, "block_path", None)
-        if block_root is None and getattr(self, "analysis_path", None) is not None:
-            block_root = Path(self.analysis_path).parent
-        peri_l = peri_r = None
-        if block_root is not None:
-            perimeters = read_pupil_perimeters(block_root)
-            peri_l = perimeters.get("left")
-            peri_r = perimeters.get("right")
-            if peri_l is not None or peri_r is not None:
-                print(
-                    "Applying saved pupil perimeters on DLC fit: "
-                    f"L={perimeter_summary(peri_l)}; R={perimeter_summary(peri_r)}"
-                )
-
-        le_stats: dict = {}
-        re_stats: dict = {}
-        self.le_ellipses = self.eye_tracking_analysis(
-            self.le_csv,
-            threshold_to_use,
-            fit_report=le_stats,
-            perimeter=peri_l,
-        )
-        self.re_ellipses = self.eye_tracking_analysis(
-            self.re_csv,
-            threshold_to_use,
-            fit_report=re_stats,
-            perimeter=peri_r,
-        )
         self.dlc_ellipse_fit_report = {
             "left": {**le_stats, "dlc_csv": str(le_path)},
             "right": {**re_stats, "dlc_csv": str(re_path)},
         }
-
-        # get the frame-timestamp relationship for each video
-        try:
-            self.le_df = self.final_sync_df.drop(labels=['Arena_frame', 'R_eye_frame'], axis=1)
-            self.re_df = self.final_sync_df.drop(labels=['Arena_frame', 'L_eye_frame'], axis=1)
-        except AttributeError:
-            print('Missing something, probably final_sync_df, have you gone through manual sync?')
-
-        # use frame numbers as the hooks to merge data and frame-timestamp relationships
-        self.le_df = self.le_df.merge(self.le_ellipses, left_on='L_eye_frame', right_index=True, how='left')
-        self.re_df = self.re_df.merge(self.re_ellipses, left_on='R_eye_frame', right_index=True, how='left')
-        self.re_df['ms_axis'] = self.re_df['Arena_TTL'] / (self.sample_rate / 1000)
-        self.le_df['ms_axis'] = self.le_df['Arena_TTL'] / (self.sample_rate / 1000)
         print('created le / re dataframes')
 
         if export:

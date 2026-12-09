@@ -364,13 +364,18 @@ class SyncTab(BaseTab):
         layout.addWidget(note)
 
         dlc_row = QtWidgets.QHBoxLayout()
-        self._dlc_threshold = QtWidgets.QDoubleSpinBox()
-        self._dlc_threshold.setRange(0.0, 1.0)
-        self._dlc_threshold.setSingleStep(0.01)
-        self._dlc_threshold.setDecimals(3)
-        self._dlc_threshold.setValue(
-            float(getattr(self._config, "dlc_threshold_to_use", 0.95))
-        )
+        # One DLC likelihood cutoff per eye: a hazy camera can lower one eye's likelihoods for
+        # correctly placed points. Each falls back to ``dlc_threshold_to_use`` when unset.
+        both = float(getattr(self._config, "dlc_threshold_to_use", 0.7))
+        self._dlc_threshold_l = QtWidgets.QDoubleSpinBox()
+        self._dlc_threshold_r = QtWidgets.QDoubleSpinBox()
+        for spin, key in ((self._dlc_threshold_l, "dlc_threshold_left"),
+                          (self._dlc_threshold_r, "dlc_threshold_right")):
+            spin.setRange(0.0, 1.0)
+            spin.setSingleStep(0.01)
+            spin.setDecimals(3)
+            v = getattr(self._config, key, None)
+            spin.setValue(float(both if v is None else v))
         self._btn_read_dlc = QtWidgets.QPushButton("Read DLC + fit ellipses")
         self._dlc_overwrite = QtWidgets.QCheckBox("Overwrite existing")
         self._dlc_overwrite.setChecked(False)
@@ -381,8 +386,10 @@ class SyncTab(BaseTab):
         self._dlc_le_combo.setMinimumWidth(180)
         self._dlc_re_combo = QtWidgets.QComboBox()
         self._dlc_re_combo.setMinimumWidth(180)
-        dlc_row.addWidget(QtWidgets.QLabel("DLC threshold:"))
-        dlc_row.addWidget(self._dlc_threshold)
+        dlc_row.addWidget(QtWidgets.QLabel("DLC threshold L:"))
+        dlc_row.addWidget(self._dlc_threshold_l)
+        dlc_row.addWidget(QtWidgets.QLabel("R:"))
+        dlc_row.addWidget(self._dlc_threshold_r)
         self._btn_likelihood_hist = QtWidgets.QPushButton("Likelihood histogram…")
         self._btn_likelihood_hist.setToolTip(
             "Inspect likelihood distribution in the selected DLC CSVs and preview "
@@ -1221,7 +1228,8 @@ class SyncTab(BaseTab):
             b = self._require_blocksync()
             self._require_final_sync_on_disk(b)
             b.read_dlc_data(
-                threshold_to_use=float(self._dlc_threshold.value()),
+                threshold_left=float(self._dlc_threshold_l.value()),
+                threshold_right=float(self._dlc_threshold_r.value()),
                 export=True,
                 overwrite=overwrite,
                 le_dlc_path=le_path,
@@ -1320,13 +1328,15 @@ class SyncTab(BaseTab):
 
         dlg = LikelihoodThresholdDialog(
             paths,
-            initial_threshold=float(self._dlc_threshold.value()),
+            initial_threshold=float(self._dlc_threshold_l.value()),
             parent=self,
         )
         if dlg.exec() == QtWidgets.QDialog.DialogCode.Accepted:
-            self._dlc_threshold.setValue(float(dlg.threshold()))
+            # the dialog pools the selected CSVs: it sets both eyes; adjust one after if needed
+            self._dlc_threshold_l.setValue(float(dlg.threshold()))
+            self._dlc_threshold_r.setValue(float(dlg.threshold()))
             self._status(
-                f"DLC threshold set to {self._dlc_threshold.value():.3f} "
+                f"DLC threshold set to {dlg.threshold():.3f} for both eyes "
                 f"from likelihood histogram."
             )
 
@@ -1660,7 +1670,8 @@ class SyncTab(BaseTab):
             raise RuntimeError("final_sync_df.csv missing — run sync through step 4 first")
         load_final_sync_df(b, verbose=False)
         b.read_dlc_data(
-            threshold_to_use=float(self._dlc_threshold.value()),
+            threshold_left=float(self._dlc_threshold_l.value()),
+                threshold_right=float(self._dlc_threshold_r.value()),
             export=True,
             overwrite=self._dlc_overwrite.isChecked(),
         )

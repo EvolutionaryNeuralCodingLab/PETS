@@ -2,6 +2,7 @@
 # Second stretch (block 018), to see if the block-013 reading holds; numbers only.
 experiments: /Volumes/Data/Nimrod/experiments
 animal: PV_210
+analysis: left_eye_haze   # output folder under <animal>/_analysis/
 day: "2026_12_03"
 block: "018"
 checked_eye: LE

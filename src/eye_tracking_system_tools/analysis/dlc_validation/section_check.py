@@ -17,7 +17,8 @@ Run from a config (nothing points at one block in the code)::
 
     python -m eye_tracking_system_tools.analysis.dlc_validation.section_check configs/left_eye_haze_section_PV_210.yaml
 
-Outputs go to ``<experiments>/<animal>/_analysis/left_eye_haze/<date>_<tag>/`` with
+Outputs go to ``<experiments>/<animal>/_analysis/<analysis>/<date>_<tag>/`` (``analysis`` from the
+config, default ``dlc_section_check``) with
 ``run_manifest.json``. The block's own files are only read.
 """
 from __future__ import annotations
@@ -291,8 +292,8 @@ def run(cfg: dict) -> Path:
     checked, other = cfg.get("checked_eye", "LE"), cfg.get("other_eye", "RE")
     date = cfg.get("date") or time.strftime("%Y-%m-%d")
     out = (Path(cfg["out_dir"]) if cfg.get("out_dir")
-           else root / "_analysis" / "left_eye_haze") / f"{date}_{cfg['tag']}"
-    run_ = Run(out, "left_eye_haze_section_check", cfg,
+           else root / "_analysis" / cfg.get("analysis", "dlc_section_check")) / f"{date}_{cfg['tag']}"
+    run_ = Run(out, "dlc_section_check", cfg,
                {"cutoffs": cutoffs, "reference_cutoff": ref_c, "min_points": MIN_POINTS})
 
     eye_dirs = {checked: block / "eye_videos" / checked, other: block / "eye_videos" / other}
@@ -348,7 +349,7 @@ def run(cfg: dict) -> Path:
         clip = render_clip(run_.path("section_clip.mp4"), videos, win, frames, cutoffs, fps, t0,
                            scale=float(cfg.get("clip_scale", 0.5)))
         run_.note(f"clip: {clip.name}")
-    readme = (f"# Left-eye haze: one-section check\n\n"
+    readme = (f"# DLC one-section check\n\n"
               f"{cfg['animal']} block_{cfg['block']}, {checked} video {t0:.0f}-{t1:.0f} s "
               f"({b - a} frames), {other} at the same Arena ticks.\n"
               f"Cutoffs {cutoffs}; reference ellipse from points > {ref_c}.\n"

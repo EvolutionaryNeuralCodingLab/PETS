@@ -1,9 +1,10 @@
-"""Spike-and-return frames in a pupil-centre trace: find them, and NaN only those the keypoints back.
+"""Eye position quality control: spike-and-return frames in a pupil-centre trace.
 
 An eye does not jump several pixels and come back within a few frames: a saccade leaves and stays,
 with its own acceleration and deceleration. A centre that leaves its position and returns within
-``max_frames`` (100 ms at 60 Hz) is a fitting artefact, typically an ellipse resting on half a ring
-of keypoints when part of the pupil edge is lost in haze (PV_210 left eye, 2026-12-09).
+``max_frames`` (100 ms at 60 Hz) points at a bad annotation or fit, whatever its cause: an ellipse
+resting on half a ring of keypoints, a corneal glint on the pupil edge, haze, the eyelid, a
+reflection. (First seen on the PV_210 left eye, 2026-12-09, where the glint sat on the caudal edge.)
 
 The rule, per eye and block (every number is reported):
 
@@ -16,10 +17,12 @@ The rule, per eye and block (every number is reported):
 3. ``evidence``: the shape is never enough on its own. At least one excursion frame must also have
    weak keypoints: fewer than ``evidence_min_points`` pupil points above the eye's DLC cutoff, or a
    largest angular gap between them (around the fitted centre) above ``evidence_max_gap_deg``
-   (a half ring). Excursions without evidence are reported and kept.
+   (a half ring). Such excursions are ``flagged``; the rest are ``kept_no_evidence``.
 4. Frames listed in ``skip_frames`` (e.g. LED-blink epochs, already catalogued) are not acted on.
 
-Only flagged frames are set to NaN, by the caller; no value is ever invented here.
+This module only finds and reports. Whether flagged frames are catalogued (noise-epoch category
+``position_qc``) or also set to NaN is the caller's choice; report-only is the default. No value is
+ever invented here.
 """
 from __future__ import annotations
 
@@ -31,7 +34,7 @@ import pandas as pd
 
 
 @dataclass
-class SpikeParams:
+class PositionQcParams:
     jump_floor_px: float = 2.0
     jump_k: float = 10.0
     return_floor_px: float = 1.0
@@ -41,11 +44,11 @@ class SpikeParams:
     evidence_max_gap_deg: float = 120.0
 
     @classmethod
-    def from_dict(cls, d: dict | None) -> "SpikeParams":
+    def from_dict(cls, d: dict | None) -> "PositionQcParams":
         d = dict(d or {})
         unknown = set(d) - set(cls.__dataclass_fields__)
         if unknown:
-            raise KeyError(f"unknown spike parameters: {sorted(unknown)}")
+            raise KeyError(f"unknown position QC parameters: {sorted(unknown)}")
         return cls(**d)
 
     def to_dict(self) -> dict:
@@ -81,7 +84,7 @@ def keypoint_evidence(X: np.ndarray, Y: np.ndarray, L: np.ndarray, cutoff: float
     return pd.DataFrame({"n_points": k, "max_gap_deg": gap}, index=pd.RangeIndex(n, name="eye_frame"))
 
 
-def jump_thresholds(x: np.ndarray, y: np.ndarray, p: SpikeParams) -> dict:
+def jump_thresholds(x: np.ndarray, y: np.ndarray, p: PositionQcParams) -> dict:
     d = np.hypot(np.diff(x), np.diff(y))
     d = d[np.isfinite(d)]
     if d.size == 0:
@@ -97,13 +100,13 @@ def jump_thresholds(x: np.ndarray, y: np.ndarray, p: SpikeParams) -> dict:
 
 
 def find_spike_events(frames: np.ndarray, x: np.ndarray, y: np.ndarray, evidence: pd.DataFrame,
-                      params: SpikeParams | None = None, skip_frames=()) -> tuple[pd.DataFrame, np.ndarray, dict]:
-    """Find spike-and-return excursions in one eye's centre trace.
+                      params: PositionQcParams | None = None, skip_frames=()) -> tuple[pd.DataFrame, np.ndarray, dict]:
+    """Find spike-and-return excursions in one eye's centre trace (report only).
 
     ``frames`` are consecutive video frame numbers (gaps as NaN in x/y), ``evidence`` is indexed by
-    video frame (``keypoint_evidence``). Returns ``(events, frames_to_nan, info)``.
+    video frame (``keypoint_evidence``). Returns ``(events, flagged_frames, info)``.
     """
-    p = params or SpikeParams()
+    p = params or PositionQcParams()
     frames = np.asarray(frames, dtype=int)
     x = np.asarray(x, float)
     y = np.asarray(y, float)
@@ -149,7 +152,7 @@ def find_spike_events(frames: np.ndarray, x: np.ndarray, y: np.ndarray, evidence
         if skip.intersection(seg_frames.tolist()):
             action = "skipped_catalogued"
         elif reasons:
-            action = "set_to_nan"
+            action = "flagged"
             flagged.extend(seg_frames.tolist())
         else:
             action = "kept_no_evidence"
@@ -165,7 +168,7 @@ def find_spike_events(frames: np.ndarray, x: np.ndarray, y: np.ndarray, evidence
         i = ret + 1
     events = pd.DataFrame(rows, columns=EVENT_COLUMNS)
     info = {**th, "params": p.to_dict(), "n_events": int(len(events)),
-            "n_flagged_events": int((events.action == "set_to_nan").sum()) if len(events) else 0,
+            "n_flagged_events": int((events.action == "flagged").sum()) if len(events) else 0,
             "n_kept_no_evidence": int((events.action == "kept_no_evidence").sum()) if len(events) else 0,
             "n_skipped_catalogued": int((events.action == "skipped_catalogued").sum()) if len(events) else 0,
             "n_frames_flagged": int(len(flagged)), "n_steps_left_alone": int(n_steps)}
@@ -186,3 +189,6 @@ def per_frame_trace(eye_df: pd.DataFrame, frame_col: str, x_col: str, y_col: str
 def write_events(path: Path, events: pd.DataFrame, info: dict) -> None:
     events.to_csv(path, index=False)
     Path(path).with_suffix(".json").write_text(pd.Series(info).to_json(indent=1))
+
+
+CATEGORY_POSITION_QC = "position_qc"

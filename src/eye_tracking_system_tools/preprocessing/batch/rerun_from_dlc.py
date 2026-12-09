@@ -9,8 +9,9 @@ the old one). The sync does not change, so frame numbers stay. For the chosen ey
    the other eye's ``le_df``/``re_df`` are loaded from disk as they are.
 2. Re-apply what the batch applies (``batch autosync`` step 5): jitter correction from the block's
    jitter report, LED-blink frames (catalogued in the noise epochs), jitter outlier removal.
-3. Optionally flag spike-and-return frames (``dlc_spikes``) and set only those to NaN; they are
-   catalogued as noise epochs of category ``dlc_spike``.
+3. Eye position QC (``eye_position_qc``): spike-and-return frames backed by weak keypoints are
+   reported, and catalogued as noise epochs of category ``position_qc``. Report-only by default;
+   ``position_qc: {apply_nan: true}`` also sets them to NaN.
 4. Optionally re-apply noise-epoch categories named in the config (manual ones from Verify).
 5. Rebuild the eye data (``create_eye_data``).
 
@@ -21,7 +22,7 @@ are moved into ``analysis/_superseded_<time>_<why>/`` (``noise_epochs_<eye>.csv`
 ``ellipse_geometry_meta.json`` are copied there), then the new ``le_df``/``re_df`` and
 ``<eye>_eye_data.csv`` are written, and ``analysis/needs_redo.json`` says Verify, Kerr angles,
 saccades and the ephys analyses need a redo for that eye. The other eye's files are not touched.
-The run record (``run_manifest.json``, the spike table, review strips) goes to
+The run record (``run_manifest.json``, the position QC table, review strips) goes to
 ``analysis/rerun_from_dlc/<time>_<eye>_<why>/``; a dry run puts it under
 ``<animal>/_analysis/rerun_from_dlc/<date>_<block>_<eye>_<why>_dry/`` and writes nothing in the block.
 """
@@ -40,7 +41,7 @@ import yaml
 DEFAULTS = {
     "dlc_csv": None,               # None: the eye folder's DLC csv as resolve_dlc_csv picks it
     "jitter": {"max_distance": 50, "diff_threshold": 5, "gap": 24},  # as batch autosync
-    "spikes": {"enabled": True},  # plus any SpikeParams field
+    "position_qc": {"apply_nan": False},  # plus any PositionQcParams field
     "apply_noise_categories": [],  # e.g. ["manual"]: NaN these catalogued epochs again
     "review_strips": 12,           # flagged events per review image (on / off a detected saccade)
 }
@@ -117,7 +118,7 @@ def render_review_strips(out_png: Path, video: Path, events: pd.DataFrame, X, Y,
     Up to ``n_per_group`` events on a detected saccade, then as many off one."""
     import cv2
 
-    fl = events[events["action"] == "set_to_nan"]
+    fl = events[events["action"] == "flagged"]
     groups = []
     for on in (True, False):
         g = fl[fl.get("on_detected_saccade", False) == on] if "on_detected_saccade" in fl else fl
@@ -191,7 +192,7 @@ def load_block(cfg: dict):
 
 def compute(bs, cfg: dict, eye: str) -> dict:
     """Everything in memory; nothing is written in the block. Returns the new tables and the counts."""
-    from eye_tracking_system_tools.preprocessing import dlc_spikes as ds
+    from eye_tracking_system_tools.preprocessing import eye_position_qc as qc
     from eye_tracking_system_tools.preprocessing.notebook_helpers import find_jittery_frames
     from eye_tracking_system_tools.preprocessing.noise_epochs import mask_eye_df_by_epochs, read_noise_epochs
 
@@ -222,24 +223,24 @@ def compute(bs, cfg: dict, eye: str) -> dict:
         bs.remove_eye_datapoints_based_on_video_frames(ey, indices_to_nan=vids[ey])
     out["jitter_frames"] = vids[eye]
 
-    sp = dict(cfg.get("spikes") or {})
-    enabled = bool(sp.pop("enabled", True))
-    params = ds.SpikeParams.from_dict(sp)
+    sp = dict(cfg.get("position_qc") or {})
+    apply_nan = bool(sp.pop("apply_nan", False))
+    params = qc.PositionQcParams.from_dict(sp)
     df = getattr(bs, e["df"])
-    frames, x, y = ds.per_frame_trace(df, e["frame"], "center_x_corrected", "center_y_corrected")
-    _, rx, ry = ds.per_frame_trace(df, e["frame"], "center_x", "center_y")
-    X, Y, L = ds.read_pupil_likelihoods(dlc_path)
+    frames, x, y = qc.per_frame_trace(df, e["frame"], "center_x_corrected", "center_y_corrected")
+    _, rx, ry = qc.per_frame_trace(df, e["frame"], "center_x", "center_y")
+    X, Y, L = qc.read_pupil_likelihoods(dlc_path)
     n = len(L)
     cx, cy = np.full(n, np.nan), np.full(n, np.nan)
     keep = (frames >= 0) & (frames < n)
     cx[frames[keep]], cy[frames[keep]] = rx[keep], ry[keep]
-    evid = ds.keypoint_evidence(X, Y, L, thr, cx, cy)
-    events, flagged, info = ds.find_spike_events(frames, x, y, evid, params, skip_frames=led)
+    evid = qc.keypoint_evidence(X, Y, L, thr, cx, cy)
+    events, flagged, info = qc.find_spike_events(frames, x, y, evid, params, skip_frames=led)
     events = label_saccade_overlap(events, saccade_spans(analysis, old_raw, eye))
-    info["spikes_enabled"] = enabled
-    if enabled and len(flagged):
+    info["apply_nan"] = apply_nan
+    if apply_nan and len(flagged):
         bs.remove_eye_datapoints_based_on_video_frames(eye, indices_to_nan=flagged)
-    out.update(events=events, spike_info=info, flagged=flagged if enabled else np.array([], int),
+    out.update(events=events, qc_info=info, flagged=flagged,
                keypoints=(X, Y, L), raw_centre=(cx, cy))
 
     cats = list(cfg.get("apply_noise_categories") or [])
@@ -277,6 +278,7 @@ def compute(bs, cfg: dict, eye: str) -> dict:
 
 def run(cfg: dict, dry_run: bool = False) -> Path:
     from eye_tracking_system_tools.ephys_analysis.manifest import Run
+    from eye_tracking_system_tools.preprocessing.eye_position_qc import CATEGORY_POSITION_QC
     from eye_tracking_system_tools.preprocessing.noise_epochs import CATEGORY_LED_BLINK, append_epochs
 
     cfg = {**DEFAULTS, **cfg, "jitter": {**DEFAULTS["jitter"], **(cfg.get("jitter") or {})}}
@@ -297,7 +299,7 @@ def run(cfg: dict, dry_run: bool = False) -> Path:
     r.input(res["dlc_csv"], analysis / "final_sync_df.csv", analysis / "jitter_report_dict.pkl")
 
     ev = res["events"]
-    ev.to_csv(r.path(f"dlc_spikes_{eye}.csv"), index=False)
+    ev.to_csv(r.path(f"position_qc_{eye}.csv"), index=False)
     X, Y, L = res["keypoints"]
     cx, cy = res["raw_centre"]
     n_strip = 0
@@ -305,16 +307,18 @@ def run(cfg: dict, dry_run: bool = False) -> Path:
         vid_dir = Path(getattr(bs, "l_e_path" if eye == "left" else "r_e_path"))
         vids = sorted(p for p in vid_dir.glob("*.mp4") if "DLC" not in p.name)
         if vids:
-            n_strip = render_review_strips(r.path(f"dlc_spikes_{eye}_review.png"), vids[0], ev, X, Y, L,
+            n_strip = render_review_strips(r.path(f"position_qc_{eye}_review.png"), vids[0], ev, X, Y, L,
                                            float(cfg["threshold"]), cx, cy, int(cfg["review_strips"]))
     fr = res["fit_report"]
     r.count(threshold=float(cfg["threshold"]), dlc_csv=res["dlc_csv"],
             fit_yield_pct=fr.get("yield_pct"), n_fitted=fr.get("n_fitted"), n_video_frames=fr.get("n_frames"),
             led_blink_frames=int(len(res["led_frames"])), jitter_frames_removed=int(len(res["jitter_frames"])),
-            spikes=res["spike_info"],
-            spikes_on_detected_saccade=int(ev.loc[ev.action == "set_to_nan", "on_detected_saccade"].sum())
+            position_qc=res["qc_info"],
+            position_qc_on_detected_saccade=int(ev.loc[ev.action == "flagged", "on_detected_saccade"].sum())
             if len(ev) else 0,
             review_events_drawn=n_strip,
+            eye_data_rows=int(len(res["eye_data"])),
+            eye_data_rows_with_centre=int(res["eye_data"]["center_x"].notna().sum()),
             noise_categories_present=res["noise_categories_present"],
             noise_frames_reapplied=res.get("noise_frames_reapplied", 0),
             other_eye_check=res.get("other_eye_check"))
@@ -328,24 +332,25 @@ def run(cfg: dict, dry_run: bool = False) -> Path:
                                                      "block_num": getattr(bs, "block_num", None),
                                                      "animal_call": getattr(bs, "animal_call", None)})
         append_epochs(bp, eye, category=CATEGORY_LED_BLINK, frames=res["led_frames"], replace_category=True)
-        append_epochs(bp, eye, category="dlc_spike", frames=res["flagged"], replace_category=True)
+        append_epochs(bp, eye, category=CATEGORY_POSITION_QC, frames=res["flagged"], replace_category=True)
         mark_needs_redo(analysis, eye, why, stamp, str(out_dir.relative_to(analysis)))
         r.count(superseded=str(sup.relative_to(analysis)), needs_redo=REDO)
         r.note(f"wrote {EYE[eye]['csv']}, {EYE[eye]['data']}.csv, noise_epochs_{eye}.csv "
-               f"(led_blink, dlc_spike), needs_redo.json")
+               f"(led_blink, position_qc), needs_redo.json")
     else:
         r.note("dry run: nothing written in the block")
 
-    info = res["spike_info"]
+    info = res["qc_info"]
     readme = (f"# Re-run from DLC: {bp.name}, {eye} eye ({'dry run' if dry_run else 'written'})\n\n"
               f"Why: {why}. DLC csv: `{Path(res['dlc_csv']).name}`, cutoff {cfg['threshold']}: "
               f"ellipse yield {fr.get('yield_pct', float('nan')):.2f}%.\n"
-              f"Spike-and-return: jump > {info['jump_px']:.2f} px, return within {info['return_px']:.2f} px, "
-              f"<= {info['params']['max_frames']} frames; {info['n_flagged_events']} events "
-              f"({info['n_frames_flagged']} frames) set to NaN, {info['n_kept_no_evidence']} kept "
-              f"(no keypoint evidence), {info['n_steps_left_alone']} steps left alone.\n"
-              f"`dlc_spikes_{eye}.csv`: every event; `dlc_spikes_{eye}_review.png`: sample strips "
-              f"(red frame = set to NaN).\n")
+              f"Eye position QC (spike-and-return): jump > {info['jump_px']:.2f} px, return within "
+              f"{info['return_px']:.2f} px, <= {info['params']['max_frames']} frames; "
+              f"{info['n_flagged_events']} events ({info['n_frames_flagged']} frames) flagged and "
+              f"{'set to NaN' if info['apply_nan'] else 'catalogued only (report-only)'}, "
+              f"{info['n_kept_no_evidence']} without keypoint evidence, {info['n_steps_left_alone']} steps left alone.\n"
+              f"`position_qc_{eye}.csv`: every event; `position_qc_{eye}_review.png`: sample strips "
+              f"(red frame = flagged).\n")
     return r.finish(readme)
 
 

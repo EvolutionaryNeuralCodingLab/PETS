@@ -1,4 +1,4 @@
-"""Tests for spike-and-return flagging, the per-eye DLC cutoff, and the re-run-from-DLC file handling."""
+"""Tests for eye position QC (spike-and-return), the per-eye DLC cutoff, and the re-run-from-DLC file handling."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from eye_tracking_system_tools.preprocessing import dlc_spikes as ds
+from eye_tracking_system_tools.preprocessing import eye_position_qc as ds
 from eye_tracking_system_tools.preprocessing.batch import rerun_from_dlc as rr
 
 
@@ -24,12 +24,12 @@ def _evidence(frames, weak=()):
     return ev
 
 
-def test_spike_with_weak_keypoints_is_flagged():
+def test_spike_with_weak_keypoints_is_flagged_report_only():
     f, x, y = _trace()
     x[50:52] += 5  # out for two frames, back at 52
     ev, flagged, info = ds.find_spike_events(f, x, y, _evidence(f, weak=[50]))
     assert flagged.tolist() == [50, 51]
-    assert ev.iloc[0].action == "set_to_nan" and ev.iloc[0].n_frames == 2
+    assert ev.iloc[0].action == "flagged" and ev.iloc[0].n_frames == 2
     assert "few_points" in ev.iloc[0].reasons and "half_ring" in ev.iloc[0].reasons
     assert info["jump_px"] == 2.0  # the floor: this trace's own jitter is far below it
 
@@ -65,7 +65,7 @@ def test_catalogued_frames_are_skipped():
 
 def test_threshold_follows_the_block_noise():
     f, x, y = _trace(noise=1.0)  # noisy block: the bar rises above the floor
-    th = ds.jump_thresholds(x, y, ds.SpikeParams())
+    th = ds.jump_thresholds(x, y, ds.PositionQcParams())
     assert th["jump_px"] > 2.0 and th["return_px"] == pytest.approx(0.5 * th["jump_px"])
 
 
@@ -81,7 +81,7 @@ def test_nan_gaps_and_nonconsecutive_frames():
 
 def test_unknown_spike_parameter_is_refused():
     with pytest.raises(KeyError):
-        ds.SpikeParams.from_dict({"jump_px": 3})
+        ds.PositionQcParams.from_dict({"jump_px": 3})
 
 
 def test_keypoint_evidence_counts_and_gap():

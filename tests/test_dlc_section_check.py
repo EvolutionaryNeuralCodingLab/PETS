@@ -103,7 +103,7 @@ def test_read_and_run_end_to_end(tmp_path):
            "window_s": [0.5, 1.5], "fps": 60, "cutoffs": [0.95, 0.7], "tag": "t", "date": "2026-01-01",
            "render_clip": False}
     out = sc.run(cfg)
-    assert out == root / "A" / "_analysis" / "left_eye_haze" / "2026-01-01_t"
+    assert out == root / "A" / "_analysis" / "dlc_section_check" / "2026-01-01_t"
     m = json.loads((out / "run_manifest.json").read_text())
     assert m["counts"]["n_frames"] == 60
     assert m["counts"]["block_threshold_used"] == {"left": 0.7}

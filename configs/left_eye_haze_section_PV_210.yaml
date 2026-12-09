@@ -2,6 +2,7 @@
 # Chosen 2026-12-09: the worst left-eye stretch of day 3 at cutoff 0.7 (dropouts + centre jumps).
 experiments: /Volumes/Data/Nimrod/experiments
 animal: PV_210
+analysis: left_eye_haze   # output folder under <animal>/_analysis/
 day: "2026_12_03"
 block: "013"
 checked_eye: LE

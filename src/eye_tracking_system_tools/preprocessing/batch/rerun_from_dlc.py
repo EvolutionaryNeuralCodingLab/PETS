@@ -10,8 +10,11 @@ the old one). The sync does not change, so frame numbers stay. For the chosen ey
 2. Re-apply what the batch applies (``batch autosync`` step 5): jitter correction from the block's
    jitter report, LED-blink frames (catalogued in the noise epochs), jitter outlier removal.
 3. Eye position QC (``eye_position_qc``): spike-and-return frames backed by weak keypoints are
-   reported, and catalogued as noise epochs of category ``position_qc``. Report-only by default;
-   ``position_qc: {apply_nan: true}`` also sets them to NaN.
+   reported, and catalogued as noise epochs of category ``position_qc``. Each flagged segment gets a
+   proposed correction (every ellipse parameter bridged on a straight line between the frames
+   around it) for review in the Block Annotator's Position QC panel. Report-only by default;
+   ``position_qc: {decisions: <position_qc_<eye>_decisions.csv>}`` applies the reviewed choices
+   (original / corrected / remove), and ``apply_nan: true`` sets every flagged frame to NaN.
 4. Optionally re-apply noise-epoch categories named in the config (manual ones from Verify).
 5. Rebuild the eye data (``create_eye_data``).
 
@@ -225,6 +228,10 @@ def compute(bs, cfg: dict, eye: str) -> dict:
 
     sp = dict(cfg.get("position_qc") or {})
     apply_nan = bool(sp.pop("apply_nan", False))
+    decisions_path = sp.pop("decisions", None)
+    review_pad = int(sp.pop("review_pad", 10))
+    if apply_nan and decisions_path:
+        raise ValueError("position_qc: give either apply_nan or decisions, not both")
     params = qc.PositionQcParams.from_dict(sp)
     df = getattr(bs, e["df"])
     frames, x, y = qc.per_frame_trace(df, e["frame"], "center_x_corrected", "center_y_corrected")
@@ -238,9 +245,18 @@ def compute(bs, cfg: dict, eye: str) -> dict:
     events, flagged, info = qc.find_spike_events(frames, x, y, evid, params, skip_frames=led)
     events = label_saccade_overlap(events, saccade_spans(analysis, old_raw, eye))
     info["apply_nan"] = apply_nan
+    # the proposed correction per flagged segment (raw video coordinates), for review
+    segments = qc.segment_table(events)
+    corrections = qc.bridge_segments(events, qc.per_frame_params(df, e["frame"]), pad=review_pad)
     if apply_nan and len(flagged):
         bs.remove_eye_datapoints_based_on_video_frames(eye, indices_to_nan=flagged)
-    out.update(events=events, qc_info=info, flagged=flagged,
+    if decisions_path:
+        decisions = qc.read_decisions(decisions_path, segments)
+        new_df, counts = qc.apply_decisions(getattr(bs, e["df"]), e["frame"], corrections, decisions)
+        setattr(bs, e["df"], new_df)
+        info["decisions"] = {"file": str(decisions_path), **counts}
+        out["decisions"] = decisions
+    out.update(events=events, qc_info=info, flagged=flagged, segments=segments, corrections=corrections,
                keypoints=(X, Y, L), raw_centre=(cx, cy))
 
     cats = list(cfg.get("apply_noise_categories") or [])
@@ -300,12 +316,25 @@ def run(cfg: dict, dry_run: bool = False) -> Path:
 
     ev = res["events"]
     ev.to_csv(r.path(f"position_qc_{eye}.csv"), index=False)
+    res["segments"].to_csv(r.path(f"position_qc_{eye}_segments.csv"), index=False)
+    res["corrections"].to_csv(r.path(f"position_qc_{eye}_corrections.csv"), index=False)
+    if "decisions" in res:
+        res["decisions"].to_csv(r.path(f"position_qc_{eye}_decisions_applied.csv"), index=False)
+    vid_dir = Path(getattr(bs, "l_e_path" if eye == "left" else "r_e_path"))
+    eye_videos = sorted(p for p in vid_dir.glob("*.mp4") if "DLC" not in p.name)
+    (r.path(f"position_qc_{eye}_review.json")).write_text(json.dumps({
+        "block_path": str(bp), "eye": eye, "frame_col": EYE[eye]["frame"],
+        "video": str(eye_videos[0]) if eye_videos else None,
+        "segments": f"position_qc_{eye}_segments.csv", "corrections": f"position_qc_{eye}_corrections.csv",
+        "decisions": f"position_qc_{eye}_decisions.csv",
+        "correction": "straight-line bridge of every ellipse parameter between the last good frame "
+                      "before and the first good frame after the segment",
+        "dry_run": dry_run}, indent=1))
     X, Y, L = res["keypoints"]
     cx, cy = res["raw_centre"]
     n_strip = 0
     if cfg.get("review_strips"):
-        vid_dir = Path(getattr(bs, "l_e_path" if eye == "left" else "r_e_path"))
-        vids = sorted(p for p in vid_dir.glob("*.mp4") if "DLC" not in p.name)
+        vids = eye_videos
         if vids:
             n_strip = render_review_strips(r.path(f"position_qc_{eye}_review.png"), vids[0], ev, X, Y, L,
                                            float(cfg["threshold"]), cx, cy, int(cfg["review_strips"]))

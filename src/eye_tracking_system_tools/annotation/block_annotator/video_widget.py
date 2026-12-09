@@ -132,14 +132,20 @@ def apply_display_transforms(
     saccade_circle_radius: int = 18,
     saccade_circle_margin: int = 28,
     saccade_circle_thickness: int = 2,
+    extra_overlays: list | None = None,
 ) -> np.ndarray:
     """
     Build display image: ellipse overlay on raw frame coords, then display-only flips.
     Optional green corner circle marks an active saccade on this eye panel.
+    ``extra_overlays``: ``(df, frame_col, rgb_color)`` tables drawn after the annotation ellipse
+    (the Position QC review draws the original and the proposed ellipse this way).
     """
     out = arr
     if show_annotations and frame_idx is not None:
         out = draw_ellipse_overlay(out, ellipse_df, frame_col, int(frame_idx))
+    if extra_overlays and frame_idx is not None:
+        for df, col, color in extra_overlays:
+            out = draw_ellipse_overlay(out, df, col, int(frame_idx), color=color, thickness=1)
     if saccade_active:
         out = draw_saccade_circle(
             out,
@@ -322,6 +328,7 @@ class VideoPanel(QtWidgets.QWidget):
         self._no_upscale = True
         self._fast_scale = False
         self._last_frame_idx: int | None = None
+        self._extra_overlays: list = []
 
         layout = QtWidgets.QVBoxLayout(self)
         self._title = QtWidgets.QLabel(title)
@@ -349,6 +356,10 @@ class VideoPanel(QtWidgets.QWidget):
     ) -> None:
         self._ellipse_df = df
         self._frame_col = frame_col
+
+    def set_extra_overlays(self, overlays: list | None) -> None:
+        """``(df, frame_col, rgb_color)`` ellipse tables to draw on every frame (None clears)."""
+        self._extra_overlays = list(overlays or [])
 
     def set_flip_horizontal(self, enabled: bool) -> None:
         self._flip_h = bool(enabled)
@@ -438,6 +449,7 @@ class VideoPanel(QtWidgets.QWidget):
             flip_horizontal=self._flip_h,
             flip_vertical=self._flip_v,
             saccade_active=self._saccade_active,
+            extra_overlays=self._extra_overlays,
         )
         qimg = numpy_array_to_qimage(arr)
         if target_size is None:

@@ -192,3 +192,136 @@ def write_events(path: Path, events: pd.DataFrame, info: dict) -> None:
 
 
 CATEGORY_POSITION_QC = "position_qc"
+
+
+# ----------------------------------------------------------------------------- proposed correction
+PARAM_COLS = ("center_x", "center_y", "width", "height", "phi")
+DECISIONS = ("pending", "original", "corrected", "remove")
+
+
+def per_frame_params(eye_df: pd.DataFrame, frame_col: str, cols=PARAM_COLS) -> pd.DataFrame:
+    """Ellipse parameters per video frame (first row per frame), indexed by frame, gaps as NaN."""
+    g = eye_df[[frame_col, *cols]].dropna(subset=[frame_col])
+    g = g.assign(**{frame_col: g[frame_col].astype(int)}).groupby(frame_col).first()
+    if g.empty:
+        return g
+    return g.reindex(pd.RangeIndex(int(g.index.min()), int(g.index.max()) + 1, name="eye_frame"))
+
+
+def _lerp(a: float, b: float, t: np.ndarray) -> np.ndarray:
+    return a + (b - a) * t
+
+
+def _lerp_phi(a: float, b: float, t: np.ndarray) -> np.ndarray:
+    """phi lives in [0, pi): take the short way round, then wrap back."""
+    if not (np.isfinite(a) and np.isfinite(b)):
+        return np.full(len(t), a if np.isfinite(a) else b)
+    d = (b - a + np.pi / 2) % np.pi - np.pi / 2
+    return (a + d * t) % np.pi
+
+
+def bridge_segments(events: pd.DataFrame, params: pd.DataFrame, pad: int = 10) -> pd.DataFrame:
+    """The proposed correction for every flagged event, with context for review.
+
+    Each flagged event spans frames ``start..end``; its base is ``start-1`` and its return frame
+    ``end+1`` (both valid by construction). Every ellipse parameter is bridged on a straight line
+    between those two frames: nothing comes from the flagged frames themselves. Rows cover
+    ``start-pad .. end+pad`` so a viewer can draw the original ellipse around the segment;
+    ``corr_*`` is filled only inside it.
+    """
+    fl = events[events["action"] == "flagged"].reset_index(drop=True)
+    out = []
+    for seg_id, ev in fl.iterrows():
+        s, e = int(ev.start_frame), int(ev.end_frame)
+        b, r = s - 1, e + 1
+        if b not in params.index or r not in params.index:
+            continue
+        pb, pr = params.loc[b], params.loc[r]
+        frames = np.arange(max(int(params.index.min()), s - pad), min(int(params.index.max()), e + pad) + 1)
+        sub = params.reindex(frames)
+        inside = (frames >= s) & (frames <= e)
+        t = (frames - b) / (r - b)
+        corr = {c: np.where(inside, _lerp(pb[c], pr[c], t), np.nan) for c in PARAM_COLS if c != "phi"}
+        corr["phi"] = np.where(inside, _lerp_phi(pb["phi"], pr["phi"], t), np.nan)
+        df = pd.DataFrame({"segment_id": seg_id, "eye_frame": frames, "in_segment": inside})
+        for c in PARAM_COLS:
+            df[f"orig_{c}"] = sub[c].to_numpy(float)
+        for c in PARAM_COLS:
+            df[f"corr_{c}"] = corr[c]
+        out.append(df)
+    cols = ["segment_id", "eye_frame", "in_segment", *[f"orig_{c}" for c in PARAM_COLS],
+            *[f"corr_{c}" for c in PARAM_COLS]]
+    return pd.concat(out, ignore_index=True) if out else pd.DataFrame(columns=cols)
+
+
+def segment_table(events: pd.DataFrame) -> pd.DataFrame:
+    """Flagged events numbered as review segments (same ids as ``bridge_segments``)."""
+    fl = events[events["action"] == "flagged"].reset_index(drop=True)
+    fl.insert(0, "segment_id", fl.index)
+    return fl
+
+
+def read_decisions(path: Path, segments: pd.DataFrame) -> pd.DataFrame:
+    """Decisions per segment (``pending`` where none was saved), keyed by start/end frame."""
+    d = segments[["segment_id", "start_frame", "end_frame"]].copy()
+    d["decision"] = "pending"
+    d["note"] = ""
+    p = Path(path)
+    if p.exists():
+        old = pd.read_csv(p, keep_default_na=False)
+        old = old.set_index(["start_frame", "end_frame"])
+        for i, row in d.iterrows():
+            key = (row.start_frame, row.end_frame)
+            if key in old.index:
+                d.at[i, "decision"] = str(old.loc[key, "decision"])
+                d.at[i, "note"] = str(old.loc[key, "note"]) if "note" in old.columns else ""
+    bad = set(d["decision"]) - set(DECISIONS)
+    if bad:
+        raise ValueError(f"unknown decisions in {p}: {sorted(bad)}")
+    return d
+
+
+def write_decisions(path: Path, decisions: pd.DataFrame) -> Path:
+    bad = set(decisions["decision"]) - set(DECISIONS)
+    if bad:
+        raise ValueError(f"unknown decisions: {sorted(bad)}")
+    decisions[["segment_id", "start_frame", "end_frame", "decision", "note"]].to_csv(path, index=False)
+    return Path(path)
+
+
+def apply_decisions(eye_df: pd.DataFrame, frame_col: str, corrections: pd.DataFrame,
+                    decisions: pd.DataFrame) -> tuple[pd.DataFrame, dict]:
+    """Apply reviewed decisions to an le_df/re_df-like table (after jitter correction).
+
+    ``corrected``: the raw ellipse parameters take the bridged values, and ``*_corrected`` centres
+    keep the frame's own jitter offset. ``remove``: geometry set to NaN. ``original``/``pending``:
+    untouched. Returns the new table and counts per decision.
+    """
+    df = eye_df.copy()
+    c = corrections[corrections["in_segment"].astype(bool)].merge(
+        decisions[["segment_id", "decision"]], on="segment_id", how="left")
+    counts = {k: 0 for k in DECISIONS}
+    for dec, g in c.groupby("decision"):
+        counts[str(dec)] = int(g["segment_id"].nunique())
+    use = c[c["decision"] == "corrected"].set_index("eye_frame")
+    rem = c.loc[c["decision"] == "remove", "eye_frame"].astype(int).tolist()
+    if len(use):
+        m = df[frame_col].isin(use.index)
+        f = df.loc[m, frame_col].astype(int)
+        for col in ("center_x", "center_y"):
+            if f"{col}_corrected" in df.columns:
+                offset = df.loc[m, f"{col}_corrected"] - df.loc[m, col]
+                df.loc[m, f"{col}_corrected"] = use.loc[f, f"corr_{col}"].to_numpy() + offset.to_numpy()
+        for col in PARAM_COLS:
+            if col in df.columns:
+                df.loc[m, col] = use.loc[f, f"corr_{col}"].to_numpy()
+        if "ellipse_size" in df.columns:
+            df.loc[m, "ellipse_size"] = np.pi * df.loc[m, "width"] * df.loc[m, "height"]
+    if rem:
+        m = df[frame_col].isin(rem)
+        geo = [k for k in ("center_x", "center_y", "center_x_corrected", "center_y_corrected", "phi",
+                           "ellipse_size", "width", "height") if k in df.columns]
+        df.loc[m, geo] = np.nan
+    counts["frames_corrected"] = int(len(use))
+    counts["frames_removed"] = int(len(rem))
+    return df, counts

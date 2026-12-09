@@ -247,7 +247,8 @@ def compute(bs, cfg: dict, eye: str) -> dict:
     info["apply_nan"] = apply_nan
     # the proposed correction per flagged segment (raw video coordinates), for review
     segments = qc.segment_table(events)
-    corrections = qc.bridge_segments(events, qc.per_frame_params(df, e["frame"]), pad=review_pad)
+    fit = qc.per_frame_params(df, e["frame"])          # the new-cutoff fit, every frame, before QC
+    corrections = qc.bridge_segments(events, fit, pad=review_pad)
     if apply_nan and len(flagged):
         bs.remove_eye_datapoints_based_on_video_frames(eye, indices_to_nan=flagged)
     if decisions_path:
@@ -257,6 +258,7 @@ def compute(bs, cfg: dict, eye: str) -> dict:
         info["decisions"] = {"file": str(decisions_path), **counts}
         out["decisions"] = decisions
     out.update(events=events, qc_info=info, flagged=flagged, segments=segments, corrections=corrections,
+               fit=fit.dropna(how="all").reset_index(),
                keypoints=(X, Y, L), raw_centre=(cx, cy))
 
     cats = list(cfg.get("apply_noise_categories") or [])
@@ -318,6 +320,7 @@ def run(cfg: dict, dry_run: bool = False) -> Path:
     ev.to_csv(r.path(f"position_qc_{eye}.csv"), index=False)
     res["segments"].to_csv(r.path(f"position_qc_{eye}_segments.csv"), index=False)
     res["corrections"].to_csv(r.path(f"position_qc_{eye}_corrections.csv"), index=False)
+    res["fit"].to_csv(r.path(f"position_qc_{eye}_fit.csv"), index=False, float_format="%.4f")
     if "decisions" in res:
         res["decisions"].to_csv(r.path(f"position_qc_{eye}_decisions_applied.csv"), index=False)
     vid_dir = Path(getattr(bs, "l_e_path" if eye == "left" else "r_e_path"))
@@ -326,6 +329,7 @@ def run(cfg: dict, dry_run: bool = False) -> Path:
         "block_path": str(bp), "eye": eye, "frame_col": EYE[eye]["frame"],
         "video": str(eye_videos[0]) if eye_videos else None,
         "segments": f"position_qc_{eye}_segments.csv", "corrections": f"position_qc_{eye}_corrections.csv",
+        "fit": f"position_qc_{eye}_fit.csv",
         "decisions": f"position_qc_{eye}_decisions.csv",
         "dlc_csv": str(res["dlc_csv"]), "threshold": float(cfg["threshold"]),
         "correction": "straight-line bridge of every ellipse parameter between the last good frame "

@@ -212,3 +212,17 @@ def test_review_finds_dlc_and_cutoff_in_old_manifest(tmp_path):
     assert rv.dlc_csv == csv and rv.threshold == 0.5
     X, Y, L, cut = rv.keypoints()
     assert L.shape == (5, 3) and cut == 0.5
+
+
+def test_original_ellipse_on_every_frame_when_run_saved_fit(tmp_path):
+    from eye_tracking_system_tools.annotation.block_annotator.position_qc_review import load_review
+    folder = _review_folder(tmp_path)
+    meta = json.loads((folder / "position_qc_left_review.json").read_text())
+    assert load_review(folder).overlay_tables()[0]["eye_frame"].max() == 115   # segment context only
+    _params().reset_index().to_csv(folder / "position_qc_left_fit.csv", index=False)
+    meta["fit"] = "position_qc_left_fit.csv"
+    (folder / "position_qc_left_review.json").write_text(json.dumps(meta))
+    orig, corr = load_review(folder).overlay_tables()
+    assert orig["eye_frame"].tolist() == list(range(100, 140))
+    assert list(orig.columns) == ["eye_frame", *qc.PARAM_COLS]
+    assert corr["eye_frame"].tolist() == [110, 111, 112]

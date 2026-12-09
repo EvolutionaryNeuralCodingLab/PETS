@@ -37,6 +37,7 @@ class QcReview:
     corrections: pd.DataFrame
     decisions: pd.DataFrame
     decisions_path: Path
+    fit: pd.DataFrame | None = None     # the re-run's own fit, every frame (raw video coordinates)
     dlc_csv: Path | None = None
     threshold: float | None = None
     _keypoints: tuple | None = None
@@ -53,8 +54,15 @@ class QcReview:
         return len(self.segments)
 
     def overlay_tables(self) -> tuple[pd.DataFrame, pd.DataFrame]:
-        """(original, corrected) ellipse tables keyed by ``eye_frame``, in table columns."""
-        return overlay_tables(self.corrections)
+        """(original, corrected) ellipse tables keyed by ``eye_frame``, in table columns.
+
+        The original is the re-run's fit on every frame when the run saved it; older runs only
+        have it around the segments.
+        """
+        orig, corr = overlay_tables(self.corrections)
+        if self.fit is not None:
+            orig = self.fit[["eye_frame", *qc.PARAM_COLS]].reset_index(drop=True)
+        return orig, corr
 
     def segment_frames(self, seg_id: int, pad: int | None = None) -> tuple[int, int]:
         """First and last video frame to show for one segment (with its context)."""
@@ -103,7 +111,10 @@ def load_review(path: Path | str) -> QcReview:
         counts = json.loads(man.read_text()).get("counts", {})
         dlc_csv = dlc_csv or counts.get("dlc_csv")
         threshold = threshold if threshold is not None else counts.get("threshold")
-    return QcReview(dlc_csv=Path(dlc_csv) if dlc_csv else None,
+    fit = None
+    if meta.get("fit") and (folder / meta["fit"]).exists():
+        fit = pd.read_csv(folder / meta["fit"])
+    return QcReview(fit=fit, dlc_csv=Path(dlc_csv) if dlc_csv else None,
                     threshold=float(threshold) if threshold is not None else None,folder=folder, eye=meta["eye"], frame_col=meta["frame_col"],
                     block_path=Path(meta["block_path"]),
                     video=Path(meta["video"]) if meta.get("video") else None,

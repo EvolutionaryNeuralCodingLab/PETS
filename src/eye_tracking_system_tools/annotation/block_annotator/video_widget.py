@@ -200,8 +200,10 @@ def draw_ellipse_overlay(
 
     cx, cy = _col("center_x"), _col("center_y")
     w_raw, h_raw, phi_raw = _col("width"), _col("height"), _col("phi")
-    if any(v is None or pd.isna(v) for v in (cx, cy, w_raw, h_raw, phi_raw)):
+    if any(v is None or pd.isna(v) for v in (cx, cy, w_raw, h_raw)):
         return frame
+    if phi_raw is None or pd.isna(phi_raw):
+        phi_raw = 0.0  # the pipeline leaves phi NaN for near-circles: orientation does not matter
     out = frame.copy()
     x = int(round(float(cx)))
     y = int(round(float(cy)))

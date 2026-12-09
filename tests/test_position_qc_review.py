@@ -226,3 +226,14 @@ def test_original_ellipse_on_every_frame_when_run_saved_fit(tmp_path):
     assert orig["eye_frame"].tolist() == list(range(100, 140))
     assert list(orig.columns) == ["eye_frame", *qc.PARAM_COLS]
     assert corr["eye_frame"].tolist() == [110, 111, 112]
+
+
+def test_ellipse_without_phi_is_drawn():
+    """The pipeline leaves phi NaN for near-circles; the ellipse must still be drawn."""
+    from eye_tracking_system_tools.annotation.block_annotator import video_widget as vw
+    df = pd.DataFrame({"eye_frame": [3], "center_x": [40.0], "center_y": [40.0], "width": [15.0],
+                       "height": [15.0], "phi": [np.nan]})
+    out = vw.draw_ellipse_overlay(np.zeros((80, 80, 3), np.uint8), df, "eye_frame", 3)
+    assert out.sum() > 0
+    gone = vw.draw_ellipse_overlay(np.zeros((80, 80, 3), np.uint8), df.assign(width=np.nan), "eye_frame", 3)
+    assert gone.sum() == 0

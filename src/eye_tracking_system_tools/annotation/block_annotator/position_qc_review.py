@@ -5,7 +5,7 @@ Reads what ``batch rerun_from_dlc`` writes into its run folder (``position_qc_<e
 ``position_qc_<eye>_decisions.csv`` beside them. A re-run with ``position_qc: {decisions: <that file>}``
 applies them. Nothing here changes the block.
 
-Colours on the eye panel: original fit red, proposed correction green, DLC points yellow (low
+Colours on the eye panel: original fit white, proposed correction green, DLC points yellow (low
 likelihood) to blue (high); filled points were used by the fit (above the cutoff), rings were not.
 """
 
@@ -21,7 +21,7 @@ from PyQt6 import QtCore, QtGui, QtWidgets
 
 from eye_tracking_system_tools.preprocessing import eye_position_qc as qc
 
-ORIG_COLOR = (255, 60, 60)   # RGB, frames are RGB in the annotator
+ORIG_COLOR = (255, 255, 255)  # RGB, frames are RGB in the annotator
 CORR_COLOR = (60, 255, 60)
 DECISION_KEYS = {"1": "original", "2": "corrected", "3": "remove", "0": "pending"}
 
@@ -162,7 +162,7 @@ class PositionQcPanel(QtWidgets.QWidget):
         lay = QtWidgets.QVBoxLayout(self)
         self._title = QtWidgets.QLabel("Position QC: no review loaded")
         lay.addWidget(self._title)
-        legend = QtWidgets.QLabel("<span style='color:#ff3c3c'>■ original fit</span> &nbsp; "
+        legend = QtWidgets.QLabel("<span style='color:#ffffff; background:#555'>■ original fit</span> &nbsp; "
                                   "<span style='color:#3cff3c'>■ proposed correction</span>")
         lay.addWidget(legend)
         kp = QtWidgets.QHBoxLayout()

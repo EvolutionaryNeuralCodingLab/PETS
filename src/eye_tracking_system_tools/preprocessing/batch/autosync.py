@@ -2,7 +2,7 @@
 
 Usage (on the server, with PETS installed or on PYTHONPATH):
     python -m eye_tracking_system_tools.preprocessing.batch autosync --animal PV_210 --date 2026_12_03 --blocks 012 ... \
-        [--dlc-threshold 0.7] [--max-distance 50] [--diff-threshold 5] [--gap 24] \
+        [--dlc-threshold 0.7] [--dlc-threshold-left 0.5] [--dlc-threshold-right 0.7] [--max-distance 50] [--diff-threshold 5] [--gap 24] \
         [--workers 8] [--dry-run] [--arena-check /path/to/arena_sync_check.py]
 
 Per block:
@@ -19,7 +19,7 @@ Per block:
     5 blinks were found.
  4. GUI steps 3-4: build_final_sync_df_merge_nearest (60 fps, tol 0.9), verify_final_df_against_sources,
     export_final_sync_df (final_sync_df.csv + blocksync_df.csv). Residual lags are re-measured.
- 5. Read DLC + ellipses (threshold --dlc-threshold, overwrite), Correct jitter (existing jitter
+ 5. Read DLC + ellipses (threshold --dlc-threshold, or per eye --dlc-threshold-left/-right; overwrite), Correct jitter (existing jitter
     report) + catalogue LED blinks into the noise epochs, jitter outlier removal
     (find_jittery_frames with --max-distance/--diff-threshold/--gap), then create_eye_data +
     export_eye_data_2d (left/right_eye_data.csv): the state the GUI's Verify step starts from.
@@ -146,7 +146,9 @@ def run_block(animal, date, block, a):
         export_final_sync_df(bs, final_df, overwrite=True)
 
         load_final_sync_df(bs, verbose=False)
-        bs.read_dlc_data(threshold_to_use=a.dlc_threshold, export=True, overwrite=True)
+        bs.read_dlc_data(threshold_to_use=a.dlc_threshold, export=True, overwrite=True,
+                         threshold_left=getattr(a, "dlc_threshold_left", None),
+                         threshold_right=getattr(a, "dlc_threshold_right", None))
         rep["dlc"] = {k: {kk: (vv if isinstance(vv, (int, float, str)) else str(vv)) for kk, vv in v.items()}
                       for k, v in (bs.dlc_ellipse_fit_report or {}).items() if isinstance(v, dict)}
         bs.get_jitter_reports(export=False, overwrite=False, remove_led_blinks=False, sort_on_loading=True)
@@ -191,6 +193,10 @@ def main():
     ap.add_argument("--blocks", nargs="+", required=True)
     ap.add_argument("--root", default=ROOT)
     ap.add_argument("--dlc-threshold", type=float, default=0.7)
+    ap.add_argument("--dlc-threshold-left", type=float, default=None,
+                    help="left-eye DLC cutoff; defaults to --dlc-threshold")
+    ap.add_argument("--dlc-threshold-right", type=float, default=None,
+                    help="right-eye DLC cutoff; defaults to --dlc-threshold")
     ap.add_argument("--max-distance", type=int, default=50)
     ap.add_argument("--diff-threshold", type=int, default=5)
     ap.add_argument("--gap", type=int, default=24)

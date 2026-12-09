@@ -9,6 +9,7 @@ STEPS = {
     "pick_jitter_rois": "pick jitter ROIs for many blocks in one sitting (Mac, opens a window)",
     "jitter": "jitter reports, in parallel",
     "autosync": "automatic eye sync + DLC + jitter correction (the Sync tab's steps 2-5)",
+    "rerun_from_dlc": "one eye of one block again from its DLC csv (new cutoff or model), nothing lost",
     # spike sorting
     "oe_to_kilosort_bin": "Open Ephys .continuous -> Kilosort binary",
     "run_kilosort4": "Kilosort 4 with the lab's saved GUI settings",

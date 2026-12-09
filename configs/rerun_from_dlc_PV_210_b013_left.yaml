@@ -1,0 +1,22 @@
+# Re-run block 013's left eye from DLC at the per-eye cutoff chosen 2026-12-09 (left 0.5),
+# with spike-and-return flagging. Dry run first: --dry-run writes nothing in the block.
+experiments: /Volumes/Data/Nimrod/experiments
+animal: PV_210
+day: "2026_12_03"
+block: "013"
+eye: left
+threshold: 0.5
+dlc_csv: null
+why: left_cutoff_0.5_spikes
+jitter: {max_distance: 50, diff_threshold: 5, gap: 24}   # as batch autosync ran
+spikes:
+  enabled: true
+  jump_floor_px: 2.0
+  jump_k: 10.0
+  return_floor_px: 1.0
+  return_frac: 0.5
+  max_frames: 6
+  evidence_min_points: 9
+  evidence_max_gap_deg: 120.0
+apply_noise_categories: []
+review_strips: 12

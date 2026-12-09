@@ -67,6 +67,14 @@ def read_pupil_likelihoods(csv_path) -> tuple[np.ndarray, np.ndarray, np.ndarray
     return get("x"), get("y"), get("likelihood")
 
 
+def read_keypoints(csv_path) -> tuple[list[str], np.ndarray, np.ndarray, np.ndarray]:
+    """Every DLC body part: names, x, y, likelihood (frames x parts); row i = video frame i."""
+    d = pd.read_csv(csv_path, header=[1, 2], index_col=0, low_memory=False)
+    names = list(dict.fromkeys(d.columns.get_level_values(0)))
+    get = lambda k: d.loc[:, [(n, k) for n in names]].to_numpy(float)  # noqa: E731
+    return names, get("x"), get("y"), get("likelihood")
+
+
 def keypoint_evidence(X: np.ndarray, Y: np.ndarray, L: np.ndarray, cutoff: float,
                       center_x: np.ndarray, center_y: np.ndarray) -> pd.DataFrame:
     """Per video frame: pupil points above ``cutoff`` and their largest angular gap (degrees)

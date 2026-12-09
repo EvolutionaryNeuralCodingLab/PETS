@@ -166,3 +166,49 @@ def test_panel_decides_steps_and_loops(qapp, tmp_path):
     panel.save()
     d = pd.read_csv(tmp_path / "d.csv", keep_default_na=False)
     assert d["decision"].tolist() == ["corrected", "original", "pending"]
+
+
+# ------------------------------------------------------------------ DLC points by likelihood
+
+def _dlc_csv(path, n=5):
+    parts = ["Pupil_1", "Pupil_2", "caudal_edge"]
+    cols = pd.MultiIndex.from_tuples([("DLC_x", p, k) for p in parts for k in ("x", "y", "likelihood")],
+                                     names=["scorer", "bodyparts", "coords"])
+    data = np.zeros((n, 9))
+    data[:, 0:3] = [20, 20, 0.95]
+    data[:, 3:6] = [40, 40, 0.10]
+    data[:, 6:9] = [60, 30, 0.50]
+    pd.DataFrame(data, columns=cols).to_csv(path)
+    return path
+
+
+def test_read_keypoints_all_parts(tmp_path):
+    names, X, Y, L = qc.read_keypoints(_dlc_csv(tmp_path / "d.csv"))
+    assert names == ["Pupil_1", "Pupil_2", "caudal_edge"]
+    assert X.shape == (5, 3) and L[0].tolist() == [0.95, 0.10, 0.50]
+
+
+def test_likelihood_colours_and_filled_vs_ring(tmp_path):
+    from eye_tracking_system_tools.annotation.block_annotator import video_widget as vw
+    assert vw.likelihood_rgb(0.0) == vw.LOW_LIKELIHOOD_RGB
+    assert vw.likelihood_rgb(1.0) == vw.HIGH_LIKELIHOOD_RGB
+    assert vw.likelihood_rgb(float("nan")) == vw.LOW_LIKELIHOOD_RGB
+    _, X, Y, L = qc.read_keypoints(_dlc_csv(tmp_path / "d.csv"))
+    out = vw.apply_display_transforms(np.zeros((80, 80, 3), np.uint8), frame_idx=2, keypoints=(X, Y, L, 0.5))
+    assert (out[20, 20] > 0).any()                 # 0.95 > cutoff: filled, centre painted
+    assert not (out[40, 40] > 0).any()             # 0.10: ring, centre empty
+    assert (out[40, 37] > 0).any()
+    assert not (out[30, 60] > 0).any()             # 0.50 is not above 0.5: ring
+    assert out is not None and vw.apply_display_transforms(
+        np.zeros((80, 80, 3), np.uint8), frame_idx=99, keypoints=(X, Y, L, 0.5)).sum() == 0
+
+
+def test_review_finds_dlc_and_cutoff_in_old_manifest(tmp_path):
+    from eye_tracking_system_tools.annotation.block_annotator.position_qc_review import load_review
+    folder = _review_folder(tmp_path)
+    csv = _dlc_csv(tmp_path / "dlc.csv")
+    (folder / "run_manifest.json").write_text(json.dumps({"counts": {"dlc_csv": str(csv), "threshold": 0.5}}))
+    rv = load_review(folder)
+    assert rv.dlc_csv == csv and rv.threshold == 0.5
+    X, Y, L, cut = rv.keypoints()
+    assert L.shape == (5, 3) and cut == 0.5

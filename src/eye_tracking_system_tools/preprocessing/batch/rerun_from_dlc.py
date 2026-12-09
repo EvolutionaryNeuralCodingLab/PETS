@@ -327,6 +327,7 @@ def run(cfg: dict, dry_run: bool = False) -> Path:
         "video": str(eye_videos[0]) if eye_videos else None,
         "segments": f"position_qc_{eye}_segments.csv", "corrections": f"position_qc_{eye}_corrections.csv",
         "decisions": f"position_qc_{eye}_decisions.csv",
+        "dlc_csv": str(res["dlc_csv"]), "threshold": float(cfg["threshold"]),
         "correction": "straight-line bridge of every ellipse parameter between the last good frame "
                       "before and the first good frame after the segment",
         "dry_run": dry_run}, indent=1))

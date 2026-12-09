@@ -309,6 +309,7 @@ class BlockAnnotatorWindow(QtWidgets.QMainWindow):
         self._qc_dock.hide()
         self._qc_panel.seek_frame.connect(self._qc_seek_frame)
         self._qc_panel.loop_changed.connect(self._qc_set_loop)
+        self._qc_panel.keypoints_toggled.connect(self._qc_apply_keypoints)
 
         self.statusBar().showMessage("Ready")
         self._setup_shortcuts()
@@ -635,11 +636,27 @@ class BlockAnnotatorWindow(QtWidgets.QMainWindow):
         other = self._right_panel if review.eye == "left" else self._left_panel
         panel.set_extra_overlays([(orig, "eye_frame", ORIG_COLOR), (corr, "eye_frame", CORR_COLOR)])
         other.set_extra_overlays(None)
+        other.set_keypoints(None)
         # the block's own ellipse would be a third one, from older files: off while reviewing
         (self._le_ann if review.eye == "left" else self._re_ann).setChecked(False)
         self._qc_dock.show()
         self._qc_panel.set_review(review)
+        self._qc_apply_keypoints(self._qc_panel.keypoints_shown())
         self.statusBar().showMessage(f"Position QC review: {review.n} segments from {review.folder}", 0)
+
+    def _qc_apply_keypoints(self, show: bool) -> None:
+        if self._qc_review is None:
+            return
+        panel = self._left_panel if self._qc_review.eye == "left" else self._right_panel
+        kp = None
+        if show:
+            self.statusBar().showMessage("Reading DLC points…", 0)
+            QtWidgets.QApplication.processEvents()
+            kp = self._qc_review.keypoints()
+            if kp is None:
+                self.statusBar().showMessage(f"No DLC csv found: {self._qc_review.dlc_csv}", 0)
+        panel.set_keypoints(kp)
+        self._update_frame()
 
     def _qc_frames(self):
         return self._session.final_sync_df[self._qc_review.frame_col].to_numpy(dtype=float)
@@ -702,6 +719,7 @@ class BlockAnnotatorWindow(QtWidgets.QMainWindow):
         bind(QtCore.Qt.Key.Key_M, self._mark_event_shortcut)
         for key, dec in DECISION_KEYS.items():
             bind(key, lambda k=key, d=dec: self._qc_key(k, lambda: self._qc_panel.decide(d)))
+        bind(QtCore.Qt.Key.Key_K, lambda: self._qc_key("k", self._qc_panel.toggle_keypoints))
         bind(QtCore.Qt.Key.Key_Comma, lambda: self._qc_key(",", lambda: self._qc_panel.step(-1)))
         bind(QtCore.Qt.Key.Key_Period, lambda: self._qc_key(".", lambda: self._qc_panel.step(+1)))
 
@@ -720,6 +738,7 @@ class BlockAnnotatorWindow(QtWidgets.QMainWindow):
 <tr><td><b>1 / 2 / 3</b></td><td>Keep original / take correction / remove the segment</td></tr>
 <tr><td><b>0</b></td><td>Back to pending</td></tr>
 <tr><td><b>, / .</b></td><td>Previous / next segment</td></tr>
+<tr><td><b>K</b></td><td>DLC points on / off (yellow = low likelihood, blue = high)</td></tr>
 </table>
 <p>Arrow keys are not bound; use <b>[</b> / <b>]</b> for single steps.</p>
 """

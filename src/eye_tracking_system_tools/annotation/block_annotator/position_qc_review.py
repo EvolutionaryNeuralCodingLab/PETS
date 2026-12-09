@@ -5,7 +5,8 @@ Reads what ``batch rerun_from_dlc`` writes into its run folder (``position_qc_<e
 ``position_qc_<eye>_decisions.csv`` beside them. A re-run with ``position_qc: {decisions: <that file>}``
 applies them. Nothing here changes the block.
 
-Colours on the eye panel: original fit red, proposed correction green.
+Colours on the eye panel: original fit red, proposed correction green, DLC points yellow (low
+likelihood) to blue (high); filled points were used by the fit (above the cutoff), rings were not.
 """
 
 from __future__ import annotations
@@ -36,6 +37,16 @@ class QcReview:
     corrections: pd.DataFrame
     decisions: pd.DataFrame
     decisions_path: Path
+    dlc_csv: Path | None = None
+    threshold: float | None = None
+    _keypoints: tuple | None = None
+
+    def keypoints(self):
+        """``(X, Y, L, cutoff)`` for every DLC body part, read once; None without a DLC csv."""
+        if self._keypoints is None and self.dlc_csv is not None and Path(self.dlc_csv).exists():
+            _, X, Y, L = qc.read_keypoints(self.dlc_csv)
+            self._keypoints = (X, Y, L, self.threshold)
+        return self._keypoints
 
     @property
     def n(self) -> int:
@@ -86,7 +97,14 @@ def load_review(path: Path | str) -> QcReview:
     corrections = pd.read_csv(folder / meta["corrections"])
     decisions_path = folder / meta["decisions"]
     decisions = qc.read_decisions(decisions_path, segments)
-    return QcReview(folder=folder, eye=meta["eye"], frame_col=meta["frame_col"],
+    dlc_csv, threshold = meta.get("dlc_csv"), meta.get("threshold")
+    man = folder / "run_manifest.json"
+    if (dlc_csv is None or threshold is None) and man.exists():   # runs made before these keys
+        counts = json.loads(man.read_text()).get("counts", {})
+        dlc_csv = dlc_csv or counts.get("dlc_csv")
+        threshold = threshold if threshold is not None else counts.get("threshold")
+    return QcReview(dlc_csv=Path(dlc_csv) if dlc_csv else None,
+                    threshold=float(threshold) if threshold is not None else None,folder=folder, eye=meta["eye"], frame_col=meta["frame_col"],
                     block_path=Path(meta["block_path"]),
                     video=Path(meta["video"]) if meta.get("video") else None,
                     segments=segments, corrections=corrections, decisions=decisions,
@@ -123,6 +141,7 @@ class PositionQcPanel(QtWidgets.QWidget):
     """Segment list with one choice per segment; asks the window to seek and loop."""
 
     seek_frame = QtCore.pyqtSignal(int)            # eye video frame to show
+    keypoints_toggled = QtCore.pyqtSignal(bool)
     loop_changed = QtCore.pyqtSignal(object)       # (first_frame, last_frame) or None
     decisions_changed = QtCore.pyqtSignal()
 
@@ -135,6 +154,17 @@ class PositionQcPanel(QtWidgets.QWidget):
         legend = QtWidgets.QLabel("<span style='color:#ff3c3c'>■ original fit</span> &nbsp; "
                                   "<span style='color:#3cff3c'>■ proposed correction</span>")
         lay.addWidget(legend)
+        kp = QtWidgets.QHBoxLayout()
+        self._show_kp = QtWidgets.QCheckBox("DLC points (K)")
+        self._show_kp.setChecked(True)
+        self._kp_legend = QtWidgets.QLabel(
+            "likelihood <span style='color:#ffe600'>● 0</span> "
+            "<span style='color:#80a080'>● 0.5</span> <span style='color:#005aff'>● 1</span>"
+            " &nbsp; filled = used by the fit, ring = below cutoff")
+        kp.addWidget(self._show_kp)
+        kp.addWidget(self._kp_legend, stretch=1)
+        lay.addLayout(kp)
+        self._show_kp.toggled.connect(self.keypoints_toggled.emit)
         self._list = QtWidgets.QListWidget()
         self._list.setFont(QtGui.QFontDatabase.systemFont(QtGui.QFontDatabase.SystemFont.FixedFont))
         lay.addWidget(self._list, stretch=1)
@@ -186,13 +216,21 @@ class PositionQcPanel(QtWidgets.QWidget):
         self._save.clicked.connect(self.save)
 
     # ------------------------------------------------------------------ state
+    def keypoints_shown(self) -> bool:
+        return self._show_kp.isChecked()
+
+    def toggle_keypoints(self) -> None:
+        self._show_kp.setChecked(not self._show_kp.isChecked())
+
     @property
     def review(self) -> QcReview | None:
         return self._review
 
     def set_review(self, review: QcReview) -> None:
         self._review = review
-        self._title.setText(f"Position QC — {review.eye} eye, {review.n} segments — {review.folder.name}")
+        cut = "" if review.threshold is None else f", cutoff {review.threshold:g}"
+        self._title.setText(f"Position QC — {review.eye} eye, {review.n} segments{cut} — {review.folder.name}")
+        self._show_kp.setEnabled(review.dlc_csv is not None)
         self._refresh()
         if review.n:
             self._list.setCurrentRow(0)

@@ -149,3 +149,23 @@ def test_apply_refuses_existing_destination(tmp_path, cfg):
     with pytest.raises(ob.OrganizeError, match='destination exists'):
         ob.apply(P, cfg, log=quiet)
     assert os.path.exists(P.moves()[0].src)   # nothing moved
+
+
+def test_imu_in_subfolders_skip_and_copies(tmp_path, cfg):
+    ep1 = make_ep(tmp_path, 'X_d5t1', T0, 20, 100, 101)
+    make_eye(tmp_path, 'LE_cam', 'X_d5t1', 100)
+    make_eye(tmp_path, 'RE_cam', 'X_d5t1', 101)
+    imu = make_imu(tmp_path, T0 + dt.timedelta(seconds=20))
+    top = tmp_path / 'Unsorted' / 'IMU'
+    (top / 'logs' / 'day5').mkdir(parents=True)
+    os.replace(top / imu, top / 'logs' / 'day5' / imu)                     # the match sits two levels down
+    (top / 'logs' / imu).write_text((top / 'logs' / 'day5' / imu).read_text())   # and a copy one level up
+    (top / 'other_animal').mkdir()
+    (top / 'other_animal' / f"Recording_{T0 + dt.timedelta(seconds=5):%y_%m_%d_%H_%M_%S}.csv").write_text(
+        (top / 'logs' / imu).read_text())                                   # closer start, but skipped
+    P = ob.plan({**cfg, 'imu_skip': ['other_animal']}, log=quiet)
+    imu_moves = [r for r in P.moves() if r.kind == 'imu']
+    assert [os.path.relpath(r.src, top) for r in imu_moves] == [f'logs/{imu}']
+    left = [r for r in P.rows if r.action == 'leave' and r.kind == 'imu']
+    assert any('a copy of' in r.note for r in left)
+    assert not any('other_animal' in r.src for r in P.rows)

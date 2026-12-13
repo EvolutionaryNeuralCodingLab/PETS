@@ -31,7 +31,7 @@ from .sources import Item
 
 REQUIRED = ('ep', 'left_eye', 'right_eye')
 DEFAULTS = {'eye_ttl_lines': {}, 'min_minutes': 2.0, 'match_window_s': [-5, 120], 'frame_tolerance': 0,
-            'log_dir': 'organize_logs', 'first_block': 1}
+            'log_dir': 'organize_logs', 'first_block': 1, 'imu_skip': []}
 SIDE = {'left_eye': 'LE', 'right_eye': 'RE'}
 
 
@@ -137,7 +137,12 @@ def plan(cfg, log=print) -> Plan:
         folder = rel if os.path.isabs(rel) else os.path.join(root, rel)
         if not os.path.isdir(folder):
             raise OrganizeError(f'unsorted folder for {kind} not found: {folder}')
-        found[kind] = sources.scan_ep(folder, lines) if kind == 'ep' else sources.SCANNERS[kind](folder)
+        if kind == 'ep':
+            found[kind] = sources.scan_ep(folder, lines)
+        elif kind == 'imu':
+            found[kind] = sources.scan_imu(folder, skip=tuple(cfg.get('imu_skip') or ()))
+        else:
+            found[kind] = sources.SCANNERS[kind](folder)
     imu_other = [i for i in found.get('imu', []) if i.kind == 'imu_other']
     found['imu'] = [i for i in found.get('imu', []) if i.kind == 'imu']
     existing = scan_existing(root, lines)

@@ -13,7 +13,9 @@ _PIPELINE = Path(__file__).resolve().parents[1] / "pipelines" / "saccade_lfp_ave
 
 @pytest.fixture(scope="module")
 def sample_analysis_path() -> Path | None:
-    p = Path(r"D:/sample_data_for_eye_repo/PV_106/2025_09_04/block_015/analysis")
+    from conftest import SAMPLE_BLOCK_PATH
+
+    p = SAMPLE_BLOCK_PATH / "analysis"
     if not p.is_dir():
         pytest.skip("Sample block analysis folder not available")
     return p

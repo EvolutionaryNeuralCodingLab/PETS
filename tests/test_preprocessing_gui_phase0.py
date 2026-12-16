@@ -201,7 +201,7 @@ def test_preprocessing_gui_package_imports():
     assert SyncFreeTab.tab_id == "syncfree"
 
 
-def test_status_signature_lists_paths(sample_block_path, qapp_session, tmp_path):
+def test_status_signature_lists_paths(sample_block_path, qapp_session, tmp_path, sample_block_ids):
     """Each tab declares a status_signature returning a list of pathlib.Path."""
     from eye_tracking_system_tools.annotation.preprocessing_gui.config_io import (
         ensure_config_template,
@@ -224,9 +224,7 @@ def test_status_signature_lists_paths(sample_block_path, qapp_session, tmp_path)
     state = GuiState(output_folder=tmp_path)
 
     block = BlockHandle(
-        animal_call="PV_106",
-        experiment_date="2025_09_04",
-        block_num="015",
+        **sample_block_ids,
         block_path=sample_block_path,
         path_to_animal_folder=sample_block_path.parents[2],
     )
@@ -243,6 +241,7 @@ def test_main_window_instantiates_headlessly(
     sample_block_path,
     qapp_session,
     tmp_path,
+    sample_block_ids,
 ):
     """PreprocessingGuiWindow constructs and shows 5 tabs without a display."""
     from eye_tracking_system_tools.annotation.preprocessing_gui.app import (
@@ -259,7 +258,11 @@ def test_main_window_instantiates_headlessly(
         GuiState,
     )
 
-    blocks = discover_blocks(sample_block_path.parents[2], "PV_106", ["015"])
+    blocks = discover_blocks(
+        sample_block_path.parents[2],
+        sample_block_ids["animal_call"],
+        [sample_block_ids["block_num"]],
+    )
     assert blocks, "Discovery failed for sample block."
 
     ensure_config_template(tmp_path)
@@ -272,11 +275,19 @@ def test_main_window_instantiates_headlessly(
 
     win = PreprocessingGuiWindow(state, config, tmp_path / "preproc_gui_config.yaml")
     try:
-        assert win._tab_widget.count() == 5
+        from eye_tracking_system_tools.annotation.preprocessing_gui.app import (
+            _TAB_CLASSES,
+        )
+
+        # The window grew from 5 tabs (Jun 2026) to 10; check it against the
+        # app's own tab list instead of a fixed count.
+        assert win._tab_widget.count() == len(_TAB_CLASSES)
         labels = [
             win._tab_widget.tabText(i) for i in range(win._tab_widget.count())
         ]
-        assert labels == ["Sync", "Verify", "Kerr", "Behavior", "Sync-free"]
+        assert labels == [cls.tab_label for cls in _TAB_CLASSES]
+        for core in ("Sync", "Verify", "Kerr", "Behavior", "Sync-free"):
+            assert core in labels
     finally:
         win.close()
 
@@ -285,6 +296,7 @@ def test_behavior_tab_disables_when_lizmov_missing(
     sample_block_path,
     qapp_session,
     tmp_path,
+    sample_block_ids,
 ):
     """Per open-item #5, no lizMov.mat -> tab disabled with tooltip."""
     from eye_tracking_system_tools.annotation.preprocessing_gui.config_io import (
@@ -305,14 +317,13 @@ def test_behavior_tab_disables_when_lizmov_missing(
     state = GuiState(output_folder=tmp_path)
 
     block = BlockHandle(
-        animal_call="PV_106",
-        experiment_date="2025_09_04",
-        block_num="015",
+        **sample_block_ids,
         block_path=sample_block_path,
         path_to_animal_folder=sample_block_path.parents[2],
     )
-    # Sample block has no lizMov.mat per the spec.
-    assert not has_liz_mov(block)
+    # This test needs a block without lizMov.mat (true of PV_106 block 015).
+    if has_liz_mov(block):
+        pytest.skip("Sample block has lizMov.mat; this test needs one without.")
 
     tab = BehaviorTab(state, cfg)
     tab.set_block(block)

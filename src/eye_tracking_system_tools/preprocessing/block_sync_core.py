@@ -17,12 +17,66 @@ import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
 import cv2
-from scipy.signal import fftconvolve
 
 try:
     import seaborn as sns
 except ImportError:
     sns = None
+
+def list_raw_eye_mp4s(block_path, side: str) -> List[str]:
+    """Eye videos under eye_videos/LE or RE, skipping DeepLabCut exports."""
+    folder = "LE" if str(side).lower() in {"l", "left", "le"} else "RE"
+    root = Path(block_path) / "eye_videos" / folder
+    if not root.is_dir():
+        return []
+    return [
+        str(path)
+        for path in sorted(root.rglob("*.mp4"))
+        if "DLC" not in path.name
+    ]
+
+
+_PANDAS_INDEX_ARTIFACTS = frozenset({"level_0", "index", "Unnamed: 0"})
+_TRACKING_TABLE_MARKERS = frozenset(
+    {
+        "Arena_TTL",
+        "Arena_frame",
+        "L_eye_frame",
+        "R_eye_frame",
+        "L_values",
+        "R_values",
+        "center_x",
+        "center_y",
+        "frame_idx",
+        "brightness",
+        "oe_time_s",
+    }
+)
+
+
+def drop_pandas_index_artifact_columns(df: pd.DataFrame) -> pd.DataFrame:
+    """Drop duplicate index columns left over from repeated CSV round-trips."""
+    drop = [c for c in df.columns if c in _PANDAS_INDEX_ARTIFACTS]
+    if not drop:
+        return df
+    if _TRACKING_TABLE_MARKERS.intersection(df.columns):
+        return df.drop(columns=drop, errors="ignore")
+    return df
+
+
+def load_eye_tracking_df_csv(path: Path) -> pd.DataFrame:
+    """Load ``le_df.csv`` / ``re_df.csv`` without double-``reset_index`` failures."""
+    path = Path(path)
+    df = drop_pandas_index_artifact_columns(pd.read_csv(path))
+    if "Arena_TTL" in df.columns:
+        return df
+    df = drop_pandas_index_artifact_columns(pd.read_csv(path, index_col=0))
+    if "Arena_TTL" in df.columns:
+        return df
+    # Last resort: promote index to a column once.
+    out = df.reset_index()
+    return drop_pandas_index_artifact_columns(out)
+
 
 try:
     from tqdm import tqdm
@@ -263,6 +317,13 @@ def build_eye_df_simple(block, eye: str, cov_warn: float = 0.05) -> pd.DataFrame
     Make a per-eye DataFrame indexed by OE samples using the simple anchor-at-first-TTL approach.
     Columns: ['frame_idx', 'oe_time_s', 'brightness'].
     """
+    b_list = getattr(block, 'le_frame_val_list' if eye == 'left' else 're_frame_val_list', None)
+    b = None if b_list is None else np.asarray(b_list, dtype='float64')
+    if b is None or b.ndim == 0 or b.size == 0:
+        raise RuntimeError(
+            f"No {eye} eye brightness vector. Extract or load eye brightness before building simple sync."
+        )
+
     fs = _get_fs(block)
     t_sec = _read_eye_internal_seconds(block, eye)
     
@@ -273,9 +334,6 @@ def build_eye_df_simple(block, eye: str, cov_warn: float = 0.05) -> pd.DataFrame
     t_rel = t_sec - t_sec[0]                         # seconds relative to first frame
     oe_samples = t0_oe + np.round(fs * t_rel).astype(np.int64)
 
-    # brightness from BlockSync
-    b_list = getattr(block, 'le_frame_val_list' if eye == 'left' else 're_frame_val_list')
-    b = np.asarray(b_list, dtype='float64')
     n = min(len(b), len(oe_samples))
     if len(b) != len(oe_samples):
         print(f"[INFO] {eye.upper()}: brightness length ({len(b)}) != frames ({len(oe_samples)}); clipping to {n}.")
@@ -302,7 +360,8 @@ def simple_sync_build(block, cov_warn: float = 0.05, export: bool = False):
     if export:
         outL = Path(block.analysis_path) / "eye_left_simple_sync.csv"
         outR = Path(block.analysis_path) / "eye_right_simple_sync.csv"
-        dfL.to_csv(outL); dfR.to_csv(outR)
+        dfL.to_csv(outL, index_label="oe_sample")
+        dfR.to_csv(outR, index_label="oe_sample")
         print(f"[OK] Saved: {outL}")
         print(f"[OK] Saved: {outR}")
     return dfL, dfR
@@ -453,6 +512,33 @@ def _get_led_on_edge_oe_samples(block, fs: float) -> np.ndarray:
         if intervals[i] >= long_interval_min:
             on_edge_samples.append(int(samples[i]))
     return np.array(on_edge_samples, dtype=np.int64)
+
+
+def led_blink_windows_from_oe_events(oe_events, fs: float, max_blink_s: float = 1.0):
+    """
+    Return ``(off_samples, on_samples)``: OE sample of each LED blink's start (lights OFF) and end
+    (lights back ON), found by interval only, like ``_get_led_on_edge_oe_samples``.
+
+    The LED is on for ~60 s and off for ~32-34 ms. Whatever the wiring polarity, a blink is two
+    consecutive LED_driver edges less than ``max_blink_s`` apart: the first is OFF, the second ON.
+    (On rigs where the line is high while the LEDs are on, OFF is the falling edge, i.e.
+    ``LED_driver_fall``; the ``LED_driver`` column holds rising edges.)
+
+    Without a ``LED_driver_fall`` column the polarity cannot be read; the rising edges are
+    returned as ``off_samples`` (the old behaviour) and ``on_samples`` is empty.
+    """
+    empty = np.array([], dtype=np.int64)
+    if oe_events is None or "LED_driver" not in getattr(oe_events, "columns", []):
+        return empty, empty
+    rise = oe_events["LED_driver"].dropna().astype(np.int64).to_numpy()
+    if "LED_driver_fall" not in oe_events.columns:
+        return np.sort(rise), empty
+    fall = oe_events["LED_driver_fall"].dropna().astype(np.int64).to_numpy()
+    samples = np.sort(np.concatenate([rise, fall]))
+    if len(samples) < 2:
+        return empty, empty
+    short = np.flatnonzero(np.diff(samples) < int(max_blink_s * fs))
+    return samples[short], samples[short + 1]
 
 
 def _get_led_off_oe_samples(block, fs: float, on_samples: np.ndarray) -> np.ndarray:
@@ -1375,7 +1461,7 @@ def load_final_sync_df(block, filename=None, verbose=True):
     
     path = existing[0][0]
 
-    df = pd.read_csv(path)
+    df = drop_pandas_index_artifact_columns(pd.read_csv(path))
     required = ['Arena_TTL','Arena_frame','L_eye_frame','R_eye_frame','L_values','R_values']
     missing = [c for c in required if c not in df.columns]
     if missing:
@@ -1449,6 +1535,8 @@ def _normxcorr2_jitter(template, image, mode="full"):
     image = np.asarray(image, dtype=np.float32) - np.mean(image)
     a1 = np.ones(template.shape, dtype=np.float32)
     ar = np.flipud(np.fliplr(template))
+    from scipy.signal import fftconvolve
+
     out = fftconvolve(image, ar.conj(), mode=mode)
     image = fftconvolve(np.square(image), a1, mode=mode) - np.square(
         fftconvolve(image, a1, mode=mode)
@@ -1711,6 +1799,18 @@ def export_eye_data_2d(block):
     :param block: The current blocksync class with verified re/le dfs
     :return: None
     """
+    from eye_tracking_system_tools.preprocessing.ellipse_geometry_meta import (
+        write_ellipse_geometry_meta,
+    )
+
     block.right_eye_data.to_csv(block.analysis_path / 'right_eye_data.csv')
     block.left_eye_data.to_csv(block.analysis_path / 'left_eye_data.csv')
+    write_ellipse_geometry_meta(
+        block.analysis_path,
+        extra={
+            "source": "export_eye_data_2d",
+            "block_num": getattr(block, "block_num", None),
+            "animal_call": getattr(block, "animal_call", None),
+        },
+    )
     print(f'eye dataframes saved to: {block.analysis_path}')

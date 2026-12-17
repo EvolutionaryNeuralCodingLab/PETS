@@ -32,11 +32,11 @@ Thumbs.db
 
 # Phase-1 local figure validation outputs / matplotlib cache
 /outputs/
-/development/conicoid/Lizard_MRI/
-/development/conicoid/eye_simulation/annotations/*.blend
-/development/conicoid/eye_simulation/annotations/*.blend1
-/development/conicoid/eye_simulation/cache/
-/development/conicoid/eye_simulation/**/__pycache__/
+# Large inputs and caches of the eye simulation, wherever its folder sits
+**/Lizard_MRI/
+**/eye_simulation/annotations/*.blend
+**/eye_simulation/annotations/*.blend1
+**/eye_simulation/cache/
 # Heavy local simulation exports (videos, frames, scenario dumps) — Zenodo later.
 /eye_simulation_concise/
 /.venv_pkgs/

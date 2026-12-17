@@ -1,4 +1,3 @@
-import glob
 import h5py
 import math
 import os
@@ -14,24 +13,49 @@ import json
 from . import _enum_compat
 import open_ephys.analysis as oea
 import pandas as pd
-import scipy.stats as stats
 from bokeh.io import output as b_output
 from bokeh.models import HoverTool, ColumnDataSource
 from bokeh.plotting import figure, show
 from bokeh.palettes import Category10
+from eye_tracking_system_tools.preprocessing.block_sync_core import list_raw_eye_mp4s
 from eye_tracking_system_tools.preprocessing.ellipse_fit import LsqEllipse
+from eye_tracking_system_tools.preprocessing.dlc_csv_io import resolve_dlc_csv
 from lxml import etree
-from scipy import signal
 from tqdm import tqdm
 import pickle
 from .OERecording import OERecording
-from scipy.signal import welch, fftconvolve
-from scipy.stats import zscore as scipy_zscore
-from scipy.signal import find_peaks as scipy_find_peaks
 from matplotlib import pyplot as plt
 from itertools import cycle
 import datetime
 # Note: bokeh_plotter is imported lazily within methods that use it to avoid circular import
+# SciPy is imported on first use: some conda wheels fail to dlopen on Darwin 27+
+# (broken PROPACK/COBYLA .so) and a top-level import would block the GUI.
+
+
+def _scipy_stats():
+    import scipy.stats as stats
+    return stats
+
+
+def _scipy_signal():
+    from scipy import signal
+    return signal
+
+
+def _fftconvolve(*args, **kwargs):
+    from scipy.signal import fftconvolve
+    return fftconvolve(*args, **kwargs)
+
+
+def _scipy_zscore(*args, **kwargs):
+    from scipy.stats import zscore
+    return zscore(*args, **kwargs)
+
+
+def _scipy_find_peaks(*args, **kwargs):
+    from scipy.signal import find_peaks
+    return find_peaks(*args, **kwargs)
+
 
 '''
 This script defines the BlockSync class which takes all of the relevant data for a given trial and can be utilized
@@ -68,7 +92,7 @@ class BlockSync:
                 the name of the animal folder
 
             experiment_date :  str
-                the date of the experiment in DD_MM_YYYY format, if None - will assume no date paradigm
+                the date of the experiment in yyyy_mm_dd format, if None - will assume no date paradigm
 
             block_num, :  str
                 block number to analyze
@@ -100,9 +124,17 @@ class BlockSync:
             print(f'block number {self.block_num} does not have open_ephys files')
 
         # Auto-detect arena_videos layout: support both arena_videos/ and arena_videos/videos/
-        arena_nested = self.block_path / 'arena_videos' / 'videos'
-        arena_flat = self.block_path / 'arena_videos'
-        self.arena_path = arena_nested if arena_nested.is_dir() else arena_flat
+        # Prefer nested only when it actually contains video files (empty videos/ must not hide flat .avi).
+        try:
+            from eye_tracking_system_tools.preprocessing.arena_video_io import (
+                resolve_arena_path,
+            )
+
+            self.arena_path = resolve_arena_path(self.block_path)
+        except Exception:
+            arena_nested = self.block_path / 'arena_videos' / 'videos'
+            arena_flat = self.block_path / 'arena_videos'
+            self.arena_path = arena_nested if arena_nested.is_dir() else arena_flat
 
         self.arena_files = None
         self.arena_videos = None
@@ -116,6 +148,7 @@ class BlockSync:
         self.anchor_vid_name = None
         self.arena_frame_val_list = None
         self.analysis_path = self.block_path / 'analysis'
+        self._ensure_analysis_folder()
 
         def _resolve_eye_folder(root_path):
             if not root_path.exists():
@@ -203,6 +236,9 @@ class BlockSync:
         self.synced_videos_validated = None
         self.le_csv = None
         self.re_csv = None
+        self.le_dlc_path = None
+        self.re_dlc_path = None
+        self.dlc_ellipse_fit_report = None
         self.le_ellipses = None
         self.re_ellipses = None
         self.euclidean_speed_per_frame = None
@@ -257,6 +293,13 @@ class BlockSync:
     # ============================================================================
     # INITIALIZATION AND SETUP
     # ============================================================================
+
+    def _ensure_analysis_folder(self):
+        """Make block/analysis when the block exists and has none: every step writes there,
+        and a block made by hand or by an older organizer may lack it."""
+        if self.block_path.is_dir() and not self.analysis_path.exists():
+            self.analysis_path.mkdir()
+            print(f'created {self.analysis_path}')
 
     def get_sample_rate(self):
         """
@@ -380,10 +423,17 @@ class BlockSync:
         else:
             print('events.csv file already exists')
 
-    def handle_arena_files(self):
+    def handle_arena_files(self, *, convert_non_mp4: bool = False):
         """
-        method to fix arena files names and append them to separate video and timestamp files
-        this is a preliminary stage for arena internal synchronization
+        Method to fix arena file names and append them to separate video and timestamp lists.
+        This is a preliminary stage for arena internal synchronization.
+
+        Parameters
+        ----------
+        convert_non_mp4 : bool
+            When True and no ``.mp4`` files are present, convert convertible formats
+            (e.g. ``.avi``) to ``.mp4`` via ffmpeg. When False, raises
+            ``ArenaVideosNeedConversion`` if only convertible files exist.
 
         sets the following attributes:
         self.arena_videos: list
@@ -391,23 +441,75 @@ class BlockSync:
         self.arena_timestamps : list
             list of .csv files associated with
         """
+        from eye_tracking_system_tools.preprocessing.arena_video_io import (
+            ArenaVideosNeedConversion,
+            convert_arena_videos_to_mp4,
+            list_convertible_arena_videos,
+            resolve_arena_path,
+        )
+
         print('handling arena files')
+        self.arena_path = resolve_arena_path(self.block_path)
+        if not self.arena_path.is_dir():
+            self.arena_files = []
+            self.arena_videos = []
+            self.arena_timestamps = []
+            self.arena_vidnames = []
+            raise FileNotFoundError(
+                f"Arena videos folder not found under {self.block_path / 'arena_videos'}"
+            )
+
         self.arena_files = [x for x in self.arena_path.iterdir()]
         # fix names
-        for i in self.arena_files:
-            if '-' in i.name:
+        for i in list(self.arena_files):
+            if i.is_file() and '-' in i.name:
                 newname = i.name.replace('-', '_')
                 newpath = i.parent / newname
-                i.replace(newpath)
+                try:
+                    i.replace(newpath)
+                except OSError as e:
+                    print(f'could not rename {i.name}: {e}')
         self.arena_files = [x for x in self.arena_path.iterdir()]
-        self.arena_videos = [x for x in self.arena_files if x.suffix == '.mp4']
-        self.arena_timestamps = [x for x in self.arena_files if x.suffix == '.csv']
+        self.arena_videos = [
+            x for x in self.arena_files if x.is_file() and x.suffix.lower() == '.mp4'
+        ]
+        self.arena_timestamps = [
+            x for x in self.arena_files if x.is_file() and x.suffix.lower() == '.csv'
+        ]
         if len(self.arena_timestamps) == 0:
             try:
                 self.arena_timestamps = \
                     [x for x in [y for y in (self.arena_path / 'frames_timestamps').iterdir()] if x.suffix == '.csv']
             except FileNotFoundError:
                 print('no arena timestamps folder found')
+
+        if len(self.arena_videos) == 0:
+            convertible = list_convertible_arena_videos(self.arena_path)
+            if convertible and convert_non_mp4:
+                print(
+                    f'No .mp4 arena videos; converting {len(convertible)} file(s) with ffmpeg...'
+                )
+                convert_arena_videos_to_mp4(self.arena_path)
+                self.arena_files = [x for x in self.arena_path.iterdir()]
+                self.arena_videos = [
+                    x
+                    for x in self.arena_files
+                    if x.is_file() and x.suffix.lower() == '.mp4'
+                ]
+            elif convertible:
+                raise ArenaVideosNeedConversion(convertible, self.arena_path)
+            else:
+                raise RuntimeError(
+                    f"No .mp4 arena videos found in {self.arena_path}. "
+                    "Place arena .mp4 files there, or provide a convertible format "
+                    f"({', '.join(sorted({'.avi', '.mov', '.mkv'}))} …)."
+                )
+
+        if len(self.arena_videos) == 0:
+            raise RuntimeError(
+                f"Arena video conversion produced no .mp4 files under {self.arena_path}."
+            )
+
         self.arena_vidnames = [i.name for i in self.arena_videos]
         print(f'Arena video Names:')
         print(*self.arena_vidnames, sep='\n')
@@ -614,11 +716,9 @@ class BlockSync:
         print(f'Getting eye brightness values for block {self.block_num}...')
 
         if self.le_videos is None:
-            self.le_videos = [vid for vid in glob.glob(str(self.block_path) + r'\eye_videos\LE\**\*.mp4') if
-                              "DLC" not in vid]
+            self.le_videos = list_raw_eye_mp4s(self.block_path, "left")
         if self.re_videos is None:
-            self.re_videos = [vid for vid in glob.glob(str(self.block_path) + r'\eye_videos\RE\**\*.mp4') if
-                              "DLC" not in vid]
+            self.re_videos = list_raw_eye_mp4s(self.block_path, "right")
 
         p = self.analysis_path / 'eye_brightness_values_dict.pkl'
         if p.is_file():
@@ -703,11 +803,9 @@ class BlockSync:
             eye_brightness_dict = pickle.load(file)
 
         if self.le_videos is None:
-            self.le_videos = [vid for vid in glob.glob(str(self.block_path) + r'\eye_videos\LE\**\*.mp4') if
-                              "DLC" not in vid]
+            self.le_videos = list_raw_eye_mp4s(self.block_path, "left")
         if self.re_videos is None:
-            self.re_videos = [vid for vid in glob.glob(str(self.block_path) + r'\eye_videos\RE\**\*.mp4') if
-                              "DLC" not in vid]
+            self.re_videos = list_raw_eye_mp4s(self.block_path, "right")
         if self.le_frame_val_list is None:
             self.le_frame_val_list = eye_brightness_dict['left_eye']
         if self.re_frame_val_list is None:
@@ -1377,10 +1475,10 @@ class BlockSync:
                                 )
                                 # Concatenate with existing oe_events
                                 self.oe_events = pd.concat([self.oe_events, led_falling], axis=1)
-                                print(f"Added {len(led_falling_samples)} falling edges for LED_driver from events.csv")
-                                # Save updated parsed_events.csv
-                                self.oe_events.to_csv(parsed_path)
-                                print(f"Updated {parsed_path} with falling edges")
+                                print(
+                                    f"Added {len(led_falling_samples)} LED_driver falling edges in memory. "
+                                    f"parsed_events.csv was not rewritten (overwrite=False)."
+                                )
                         except Exception as e:
                             print(f"Warning: Could not add falling edges from events.csv: {e}")
 
@@ -1779,7 +1877,7 @@ class BlockSync:
         # arrange into dataframe:
         self.arena_brightness_df = pd.DataFrame(index=self.arena_sync_df[self.anchor_vid_name].values)
         for ind, vid in enumerate(self.arena_vidnames):
-            vid_val_arr = stats.zscore(self.arena_frame_val_list[ind][1])
+            vid_val_arr = _scipy_stats().zscore(self.arena_frame_val_list[ind][1])
             sync_list = self.arena_sync_df[vid].astype(int)
             sync_list[sync_list >= len(vid_val_arr)] = len(vid_val_arr) - 1
             self.arena_brightness_df.insert(loc=0,
@@ -1832,11 +1930,11 @@ class BlockSync:
                 self.re_frame_val_list = self.produce_frame_val_list(self.re_videos, threshold_value)
 
             try:  # This is for legacy version of the produce_eye_brightness_values function
-                self.l_eye_values = stats.zscore(self.le_frame_val_list[0][1])
-                self.r_eye_values = stats.zscore(self.re_frame_val_list[0][1])
+                self.l_eye_values = _scipy_stats().zscore(self.le_frame_val_list[0][1])
+                self.r_eye_values = _scipy_stats().zscore(self.re_frame_val_list[0][1])
             except IndexError:
-                self.l_eye_values = stats.zscore(self.le_frame_val_list)
-                self.r_eye_values = stats.zscore(self.re_frame_val_list)
+                self.l_eye_values = _scipy_stats().zscore(self.le_frame_val_list)
+                self.r_eye_values = _scipy_stats().zscore(self.re_frame_val_list)
 
             df = self.blocksync_df.merge(
                 right=pd.DataFrame(self.l_eye_values, columns=['L_values']).reset_index(),
@@ -1928,7 +2026,7 @@ class BlockSync:
             sub_list.append(self.find_min_dist(n, rising_d[k_longer]))
 
         self.eye_diff_list = rising_d[k_shorter] - np.array(sub_list)
-        self.eye_diff_mode = stats.mode(self.eye_diff_list)[0][0]
+        self.eye_diff_mode = _scipy_stats().mode(self.eye_diff_list)[0][0]
 
         # determine lag directionality
         if k_shorter == 'right':
@@ -2091,21 +2189,36 @@ class BlockSync:
         normalized_cutoff = cutoff_frequency / (0.5 * sampling_rate)
 
         # Design a high-pass Butterworth filter in second-order sections (SOS)
-        sos = signal.butter(order, normalized_cutoff, btype='high', analog=False, output='sos')
+        sos = _scipy_signal().butter(order, normalized_cutoff, btype='high', analog=False, output='sos')
 
         # Apply the SOS filter to the data
-        filtered_data = signal.sosfilt(sos, data)
+        filtered_data = _scipy_signal().sosfilt(sos, data)
 
         return filtered_data
 
     @staticmethod
-    def eye_tracking_analysis(dlc_video_analysis_csv, uncertainty_thr):
+    def eye_tracking_analysis(
+        dlc_video_analysis_csv,
+        uncertainty_thr,
+        *,
+        fit_report=None,
+        perimeter=None,
+    ):
         """
         :param dlc_video_analysis_csv: the csv output of a dlc analysis of one video, already read by pandas with header=1
         :param uncertainty_thr: The confidence P value to use as a threshold for datapoint validity in the analysis
+        :param fit_report: optional dict populated in-place with yield/likelihood stats
+        :param perimeter: optional pupil physiological bound ``{"shape":"rect"|"circle", …}``
+            in raw video coordinates; Pupil keypoints outside are dropped before the fit
         :returns ellipse_df: a DataFrame of ellipses parameters (center, width, height, phi, size) for each video frame
 
         """
+        from eye_tracking_system_tools.preprocessing.pupil_perimeter import (
+            mask_pupil_keypoints_outside_perimeter,
+            normalize_perimeter,
+            perimeter_summary,
+        )
+
         # import the dataframe and convert it to floats
         data = dlc_video_analysis_csv
         data = data.iloc[1:].apply(pd.to_numeric)
@@ -2132,6 +2245,17 @@ class BlockSync:
         pupil_xs = pupil_xs[good_points]
         pupil_ys = pupil_ys[good_points]
 
+        peri = normalize_perimeter(perimeter)
+        n_perim_masked = 0
+        if peri is not None:
+            pupil_xs, pupil_ys, n_perim_masked = mask_pupil_keypoints_outside_perimeter(
+                pupil_xs, pupil_ys, peri
+            )
+            print(
+                f"pupil perimeter filter ({perimeter_summary(peri)}): "
+                f"masked {n_perim_masked} keypoint(s)"
+            )
+
         # Do the same for the edges
         edge_elements = np.array([x for x in data.columns if 'edge' in x])
         edge_xs_before_flip = data[edge_elements[np.arange(0, len(edge_elements), 3)]]
@@ -2144,11 +2268,43 @@ class BlockSync:
         edge_ys = edge_ys.rename(columns=dict(zip(edge_ys.columns, edge_xs.columns)))
         # e = edge_ps < uncertainty_thr
 
+        fit_rows = range(1, len(data) - 1)
+        n_frames = max(0, len(data) - 2)
+        n_fitted = 0
+        n_insufficient_points = 0
+        n_fit_failed = 0
+
+        if fit_report is not None and n_frames > 0:
+            likelihood_frames = list(fit_rows)
+            all_likelihood = pd.concat(
+                [pupil_ps.loc[likelihood_frames], edge_ps.loc[likelihood_frames]],
+                axis=1,
+            )
+            all_values = all_likelihood.to_numpy(dtype=float).ravel()
+            all_values = all_values[~np.isnan(all_values)]
+            used_values = all_values[all_values > uncertainty_thr]
+            fit_report["uncertainty_thr"] = float(uncertainty_thr)
+            fit_report["n_frames"] = int(n_frames)
+            fit_report["mean_likelihood_all"] = (
+                float(np.mean(all_values)) if all_values.size else float("nan")
+            )
+            fit_report["mean_likelihood_used"] = (
+                float(np.mean(used_values)) if used_values.size else float("nan")
+            )
+        if fit_report is not None:
+            fit_report["perimeter"] = peri
+            fit_report["n_keypoints_masked_by_perimeter"] = int(n_perim_masked)
+
         # work row by row to figure out the ellipses
+        # After header=1 + iloc[1:], pandas label ``row`` maps to video frame
+        # ``row - 1`` (label 1 == video frame 0). Fit labels 1..N-2 => frames 0..N-3.
         ellipses = []
         caudal_edge_ls = []
         rostral_edge_ls = []
-        for row in tqdm(range(1, len(data) - 1)):
+        eye_frames = []
+        for row in tqdm(fit_rows):
+            eye_frame = int(row) - 1
+            eye_frames.append(eye_frame)
             # first, take all the values, and concatenate them into an X array
             x_values = pupil_xs.loc[row].values
             y_values = pupil_ys.loc[row].values
@@ -2159,13 +2315,36 @@ class BlockSync:
 
             # if there are enough rows for a fit, make an ellipse
             if X.shape[0] > 5:
-                el = LsqEllipse().fit(X)
-                center, width, height, phi = el.as_parameters()
-                center_x = center[0]
-                center_y = center[1]
-                ellipses.append([center_x, center_y, width, height, phi])
+                try:
+                    el = LsqEllipse().fit(X)
+                    center, width, height, phi = el.as_parameters()
+                    # Keep the ellipse column dtypes float64. A single complex
+                    # parameter would upcast the whole DataFrame to complex128
+                    # and CSV-export as "(x+0j)", which breaks Verify later.
+                    vals = [center[0], center[1], width, height, phi]
+                    if any(np.iscomplexobj(v) for v in vals):
+                        raise ValueError("non-real ellipse parameters")
+                    center_x = float(np.asarray(center[0]).real)
+                    center_y = float(np.asarray(center[1]).real)
+                    width = float(np.asarray(width).real)
+                    height = float(np.asarray(height).real)
+                    phi = float(np.asarray(phi).real)
+                    # Geometry must be finite; phi may be NaN for near-circles.
+                    if not all(
+                        np.isfinite(v)
+                        for v in (center_x, center_y, width, height)
+                    ):
+                        raise ValueError("non-finite ellipse parameters")
+                    if not (width >= height > 0):
+                        raise ValueError("invalid ellipse axes")
+                    ellipses.append([center_x, center_y, width, height, phi])
+                    n_fitted += 1
+                except (IndexError, ValueError, TypeError, np.linalg.LinAlgError):
+                    ellipses.append([np.nan, np.nan, np.nan, np.nan, np.nan])
+                    n_fit_failed += 1
             else:
                 ellipses.append([np.nan, np.nan, np.nan, np.nan, np.nan])
+                n_insufficient_points += 1
 
             caudal_edge = [
                 float(data['Caudal_edge'][row]),
@@ -2178,7 +2357,13 @@ class BlockSync:
             caudal_edge_ls.append(caudal_edge)
             rostral_edge_ls.append(rostral_edge)
 
-        ellipse_df = pd.DataFrame(columns=['center_x', 'center_y', 'width', 'height', 'phi'], data=ellipses)
+        ellipse_df = pd.DataFrame(
+            columns=['center_x', 'center_y', 'width', 'height', 'phi'],
+            data=ellipses,
+        )
+        ellipse_df['eye_frame'] = eye_frames
+        ellipse_df['dlc_frame'] = eye_frames
+        ellipse_df = ellipse_df.set_index('eye_frame', drop=False)
 
         a = np.array(ellipse_df['height'][:])
         b = np.array(ellipse_df['width'][:])
@@ -2191,7 +2376,23 @@ class BlockSync:
         ellipse_df[['rostral_edge_x', 'rostral_edge_y']] = pd.DataFrame(ellipse_df['rostral_edge'].tolist(),
                                                                         index=ellipse_df.index)
 
+        if fit_report is not None:
+            fit_report["n_fitted"] = int(n_fitted)
+            fit_report["n_insufficient_points"] = int(n_insufficient_points)
+            fit_report["n_fit_failed"] = int(n_fit_failed)
+            fit_report["yield_pct"] = (
+                float(100.0 * n_fitted / n_frames) if n_frames else float("nan")
+            )
+
         print(f'\n ellipses calculation complete')
+        if fit_report is not None:
+            print(
+                f"ellipse fit yield: {fit_report['yield_pct']:.1f}% "
+                f"({fit_report['n_fitted']}/{fit_report['n_frames']} frames), "
+                f"mean likelihood all={fit_report['mean_likelihood_all']:.3f}, "
+                f"used={fit_report['mean_likelihood_used']:.3f}, "
+                f"fit_failed={fit_report['n_fit_failed']}"
+            )
         return ellipse_df
 
     # ============================================================================
@@ -2199,58 +2400,97 @@ class BlockSync:
     # ============================================================================
     # [USED IN SYNC PIPELINE] These methods are used in the downstream pipeline
 
-    def read_dlc_data(self, threshold_to_use=0.95, export=True, overwrite=False):
+    def fit_eye_from_dlc(self, eye, dlc_path=None, threshold=0.95):
+        """Fit one eye's ellipses from its DLC csv and merge them onto the sync table.
+
+        Returns ``(eye_df, fit_report, dlc_csv_path)``; ``eye_df`` is what ``le_df``/``re_df``
+        hold right after ``read_dlc_data`` (before jitter correction), with ``ms_axis``.
+        Also sets ``le_csv``/``re_csv`` and ``le_ellipses``/``re_ellipses``.
+        """
+        if eye not in ("left", "right"):
+            raise ValueError(f"eye must be 'left' or 'right', got {eye!r}")
+        folder = self.l_e_path if eye == "left" else self.r_e_path
+        path = resolve_dlc_csv(folder, dlc_path)
+        csv = pd.read_csv(path, header=1, low_memory=False)
+
+        from eye_tracking_system_tools.preprocessing.pupil_perimeter import (
+            perimeter_summary,
+            read_pupil_perimeters,
+        )
+
+        # analysis_path is ``block/analysis``; tolerate stub BlockSync objects in tests
+        block_root = getattr(self, "block_path", None)
+        if block_root is None and getattr(self, "analysis_path", None) is not None:
+            block_root = Path(self.analysis_path).parent
+        peri = None
+        if block_root is not None:
+            peri = read_pupil_perimeters(block_root).get(eye)
+            if peri is not None:
+                print(f"Applying saved pupil perimeter on {eye} DLC fit: {perimeter_summary(peri)}")
+
+        stats: dict = {}
+        ellipses = self.eye_tracking_analysis(csv, threshold, fit_report=stats, perimeter=peri)
+
+        frame_col, other = ("L_eye_frame", "R_eye_frame") if eye == "left" else ("R_eye_frame", "L_eye_frame")
+        eye_df = None
+        try:
+            eye_df = self.final_sync_df.drop(labels=['Arena_frame', other], axis=1)
+        except AttributeError:
+            print('Missing something, probably final_sync_df, have you gone through manual sync?')
+        if eye_df is not None:
+            # use frame numbers as the hooks to merge data and frame-timestamp relationships
+            eye_df = eye_df.merge(ellipses, left_on=frame_col, right_index=True, how='left')
+            eye_df['ms_axis'] = eye_df['Arena_TTL'] / (self.sample_rate / 1000)
+        if eye == "left":
+            self.le_csv, self.le_ellipses = csv, ellipses
+        else:
+            self.re_csv, self.re_ellipses = csv, ellipses
+        return eye_df, stats, path
+
+    def read_dlc_data(
+        self,
+        threshold_to_use=0.95,
+        export=True,
+        overwrite=False,
+        le_dlc_path=None,
+        re_dlc_path=None,
+        threshold_left=None,
+        threshold_right=None,
+    ):
         """
         Method to read and analyze the dlc files and fit ellipses to create the le/re ellipses attributes of the block
+
+        :param threshold_to_use: DLC likelihood cutoff for both eyes (a keypoint is used when its
+            likelihood is strictly above it)
+        :param threshold_left / threshold_right: per-eye cutoffs; each falls back to
+            ``threshold_to_use`` when None. A hazy camera can give one eye systematically lower
+            likelihoods for correctly placed points (PV_210 left eye, 2026-12-09).
         """
+        thr_l = threshold_to_use if threshold_left is None else threshold_left
+        thr_r = threshold_to_use if threshold_right is None else threshold_right
         # if the dataframes already exist, read them
         if ((self.analysis_path / 're_df.csv').exists()
                 and (self.analysis_path / 'le_df.csv').exists()
                 and overwrite is False):
-            self.re_df = pd.read_csv(self.analysis_path / 're_df.csv', index_col=0).reset_index()
-            if 'Unnamed: 0' in self.re_df.columns:
-                self.re_df = self.re_df.drop(axis=1, labels='Unnamed: 0')
-            self.le_df = pd.read_csv(self.analysis_path / 'le_df.csv', index_col=0).reset_index()
-            if 'Unnamed: 0' in self.le_df.columns:
-                self.le_df = self.le_df.drop(axis=1, labels='Unnamed: 0')
+            from eye_tracking_system_tools.preprocessing.block_sync_core import (
+                load_eye_tracking_df_csv,
+            )
+            self.re_df = load_eye_tracking_df_csv(self.analysis_path / 're_df.csv')
+            self.le_df = load_eye_tracking_df_csv(self.analysis_path / 'le_df.csv')
             # append ms_axis to df
             self.re_df['ms_axis'] = self.re_df['Arena_TTL'] / (self.sample_rate / 1000)
             self.le_df['ms_axis'] = self.le_df['Arena_TTL'] / (self.sample_rate / 1000)
             print('eye dataframes loaded from analysis folder')
             return
 
-        # find the dlc files, check for filtered results
-        pl = [i for i in os.listdir(self.l_e_path) if 'DLC' in i and '.csv' in i]
-        if len(pl) > 1:
-            pl = [i for i in pl if 'filtered' in i][0]
-        else:
-            pl = pl[0]
-        self.le_csv = pd.read_csv(self.l_e_path / pl, header=1)
-
-        pr = [i for i in os.listdir(self.r_e_path) if 'DLC' in i and '.csv' in i]
-        if len(pr) > 1:
-            print(pr)
-            pr = [i for i in pr if 'filtered' in i][0]
-        else:
-            pr = pr[0]
-        self.re_csv = pd.read_csv(self.r_e_path / pr, header=1)
-
-        # perform eye tracking analysis for each eye frame
-        self.le_ellipses = self.eye_tracking_analysis(self.le_csv, threshold_to_use)
-        self.re_ellipses = self.eye_tracking_analysis(self.re_csv, threshold_to_use)
-
-        # get the frame-timestamp relationship for each video
-        try:
-            self.le_df = self.final_sync_df.drop(labels=['Arena_frame', 'R_eye_frame'], axis=1)
-            self.re_df = self.final_sync_df.drop(labels=['Arena_frame', 'L_eye_frame'], axis=1)
-        except AttributeError:
-            print('Missing something, probably final_sync_df, have you gone through manual sync?')
-
-        # use frame numbers as the hooks to merge data and frame-timestamp relationships
-        self.le_df = self.le_df.merge(self.le_ellipses, left_on='L_eye_frame', right_index=True, how='left')
-        self.re_df = self.re_df.merge(self.re_ellipses, left_on='R_eye_frame', right_index=True, how='left')
-        self.re_df['ms_axis'] = self.re_df['Arena_TTL'] / (self.sample_rate / 1000)
-        self.le_df['ms_axis'] = self.le_df['Arena_TTL'] / (self.sample_rate / 1000)
+        self.le_df, le_stats, le_path = self.fit_eye_from_dlc("left", le_dlc_path, thr_l)
+        self.re_df, re_stats, re_path = self.fit_eye_from_dlc("right", re_dlc_path, thr_r)
+        self.le_dlc_path = le_path
+        self.re_dlc_path = re_path
+        self.dlc_ellipse_fit_report = {
+            "left": {**le_stats, "dlc_csv": str(le_path)},
+            "right": {**re_stats, "dlc_csv": str(re_path)},
+        }
         print('created le / re dataframes')
 
         if export:
@@ -2400,7 +2640,7 @@ class BlockSync:
             window_data = data[i:i + roll_w_size]
 
             std_value = np.std(window_data)
-            zscores = scipy_zscore(window_data)
+            zscores = _scipy_zscore(window_data)
 
             # threshold_crossing_indices = np.where(window_data < std_value*threshold)[0]
             if i == 0:
@@ -2413,7 +2653,7 @@ class BlockSync:
         last_window_data = data[last_window_start:]
 
         std_value_last = np.std(last_window_data)
-        zscores_last = scipy_zscore(last_window_data)
+        zscores_last = _scipy_zscore(last_window_data)
         result = np.concatenate([result, zscores_last])
 
         return result
@@ -2490,7 +2730,7 @@ class BlockSync:
         # Detect local minima (peaks in -z_score) and get prominence (depth of each minimum).
         # Require height >= min_depth_zscore so z_score at minimum <= -min_depth_zscore (reject noise).
         neg_z = -1 * z_score_data
-        raw_peaks, props = scipy_find_peaks(
+        raw_peaks, props = _scipy_find_peaks(
             neg_z,
             width=1,
             distance=min_distance_frames,
@@ -2655,10 +2895,10 @@ class BlockSync:
         a1 = np.ones(template.shape)
         # Faster to flip up down and left right then use fftconvolve instead of scipy's correlate
         ar = np.flipud(np.fliplr(template))
-        out = fftconvolve(image, ar.conj(), mode=mode)
+        out = _fftconvolve(image, ar.conj(), mode=mode)
 
-        image = fftconvolve(np.square(image), a1, mode=mode) - \
-                np.square(fftconvolve(image, a1, mode=mode)) / (np.prod(template.shape))
+        image = _fftconvolve(np.square(image), a1, mode=mode) - \
+                np.square(_fftconvolve(image, a1, mode=mode)) / (np.prod(template.shape))
 
         # Remove small machine precision errors after subtraction
         image[np.where(image < 0)] = 0
@@ -2898,6 +3138,10 @@ class BlockSync:
         :return:
         """
 
+        if self.re_df is None or self.le_df is None:
+            raise RuntimeError(
+                "le_df/re_df are missing. Run read_dlc_data() before correct_jitter()."
+            )
         # first, check if this has already been done:
         if 'center_x_corrected' in self.re_df.columns:
             print('center_x_corrected already exists, no need to re-run jitter correction')
@@ -2906,9 +3150,9 @@ class BlockSync:
         # according to previous sync -> perform column based addition / subtraction to correct the jitter
         # -> measure std decline to validate correction
         # right eye:
-        rx_median_series = pd.Series(signal.medfilt(self.re_jitter_dict['x_displacement'], kernel_size=13),
+        rx_median_series = pd.Series(_scipy_signal().medfilt(self.re_jitter_dict['x_displacement'], kernel_size=13),
                                      name='x_correction')
-        ry_median_series = pd.Series(signal.medfilt(self.re_jitter_dict['y_displacement'], kernel_size=13),
+        ry_median_series = pd.Series(_scipy_signal().medfilt(self.re_jitter_dict['y_displacement'], kernel_size=13),
                                      name='y_correction')
         r_correction_df = pd.concat([ry_median_series, rx_median_series], axis=1)
         r_corrected = self.re_df[['Arena_TTL', 'R_eye_frame', 'center_y', 'center_x']].set_index('R_eye_frame').merge(
@@ -2924,9 +3168,9 @@ class BlockSync:
         print('The right eye std of the Y coord was', np.std(r_corrected['center_y']))
         print('After correction it is:', np.std(r_corrected['center_y_corrected']))
         # left eye:
-        lx_median_series = pd.Series(signal.medfilt(self.le_jitter_dict['x_displacement'], kernel_size=13),
+        lx_median_series = pd.Series(_scipy_signal().medfilt(self.le_jitter_dict['x_displacement'], kernel_size=13),
                                      name='x_correction')
-        ly_median_series = pd.Series(signal.medfilt(self.le_jitter_dict['y_displacement'], kernel_size=13),
+        ly_median_series = pd.Series(_scipy_signal().medfilt(self.le_jitter_dict['y_displacement'], kernel_size=13),
                                      name='y_correction')
         l_correction_df = pd.concat([ly_median_series, lx_median_series], axis=1)
         l_corrected = self.le_df[['Arena_TTL', 'L_eye_frame', 'center_x', 'center_y']].set_index('L_eye_frame').merge(
@@ -3036,7 +3280,12 @@ class BlockSync:
         self.remove_eye_datapoints_based_on_video_frames(eye, indices_to_nan=video_indices)
 
     def remove_led_blinks_from_eye_df(self, export=True):
-        """Basic function for removing the blink frames datapoints from le/re_df"""
+        """NaN LED-blink frames on le/re_df (notebook / explicit opt-in).
+
+        Prefer cataloguing via ``noise_epochs.append_epochs(..., category='led_blink')``
+        and ``apply_noise_epochs_to_block_csvs`` from the Sync GUI. This method remains
+        for backward compatibility with notebooks.
+        """
 
         columns_to_nan = ['center_x',
                           'center_y',
@@ -3163,8 +3412,9 @@ class BlockSync:
             height = int(current_frame_data['height'])
             phi = float(current_frame_data['phi'])
 
-            # Draw the ellipse on the frame
-            cv2.ellipse(frame, (center_x, center_y), (width, height), phi, 0, 360, (0, 255, 0), 2)
+            # Draw the ellipse on the frame (table phi is radians; OpenCV wants degrees)
+            phi_deg = float(np.degrees(phi)) if np.isfinite(phi) else 0.0
+            cv2.ellipse(frame, (center_x, center_y), (width, height), phi_deg, 0, 360, (0, 255, 0), 2)
         except ValueError:
             print('could not paint ellipse, missing values')
 
@@ -3272,8 +3522,8 @@ class BlockSync:
         M = transformation_matrix
         # apply the rotation to xy
         rotated_centers = np.dot(original_centers, M[:, :2].T) + M[:, 2]
-        # apply rotation to phi
-        rotated_phi = np.rad2deg(original_phi) + rotation_angle
+        # Image rotation by ``rotation_angle`` degrees: keep stored phi in radians.
+        rotated_phi = (original_phi + np.deg2rad(float(rotation_angle))) % np.pi
 
         eye_df['center_x_rotated'] = rotated_centers[:, 0]
         eye_df['center_y_rotated'] = rotated_centers[:, 1]
@@ -3624,15 +3874,19 @@ class BlockSync:
 
     @staticmethod
     def get_maj_min_axes(df):
-        # Calculate major and minor axes using vectorized operations
-        df['major_ax'] = np.nanmax(df[['width', 'height']], axis=1)
-        df['minor_ax'] = np.nanmin(df[['width', 'height']], axis=1)
+        """Set major/minor from canonical width/height (width = major).
 
-        # Handle cases where both width and height are NaN
+        Falls back to max/min when a legacy row has height > width.
+        """
+        w = pd.to_numeric(df['width'], errors='coerce')
+        h = pd.to_numeric(df['height'], errors='coerce')
+        swap = h.notna() & w.notna() & (h > w)
+        df['major_ax'] = np.where(swap, h, w)
+        df['minor_ax'] = np.where(swap, w, h)
+
         nan_mask = df[['width', 'height']].isna().all(axis=1)
         df.loc[nan_mask, ['major_ax', 'minor_ax', 'ratio']] = np.nan
 
-        # Define the axes ratio of the ellipse as major/minor
         df['ratio'] = df['major_ax'] / df['minor_ax']
 
         return df
@@ -3699,6 +3953,18 @@ class BlockSync:
         for df in [self.right_eye_data, self.left_eye_data]:
             df.rename(columns=translation_dict, inplace=True)
 
+        from eye_tracking_system_tools.preprocessing.ellipse_geometry_meta import (
+            write_ellipse_geometry_meta,
+        )
+
+        write_ellipse_geometry_meta(
+            self.analysis_path,
+            extra={
+                "source": "create_eye_data",
+                "block_num": getattr(self, "block_num", None),
+                "animal_call": getattr(self, "animal_call", None),
+            },
+        )
         print("successfully created left/right_eye_data")
 
     def get_rotated_frame(self, frame_number, eye, xflip=True):
@@ -4107,7 +4373,9 @@ class BlockSync:
         # first, try and get the sample_num from a pre-performed step:
         if self.oe_rec is not None:
             # if access to the recording metadata exists calculate the zeroth lag with the sample_rate
-            self.zeroth_sample_number = int(self.oe_rec.globalStartTime_ms * (self.sample_rate / 1000))
+            # round, never truncate: globalStartTime_ms is sample/fs*1000 in floating point, and
+            # converting back can land just below the whole number (int() would then be one short)
+            self.zeroth_sample_number = int(np.rint(self.oe_rec.globalStartTime_ms * (self.sample_rate / 1000)))
 
         elif (self.analysis_path / 'zeroth_sample_num.csv').exists():
             df = pd.read_csv(self.analysis_path / 'zeroth_sample_num.csv')
@@ -4152,6 +4420,25 @@ class BlockSync:
             print(f'liz_mov_df created for {self}')
         except FileNotFoundError:
             print('mat file does not exist - run the matlab getLizMovement function')
+
+    def block_compute_lizard_movement(
+        self,
+        *,
+        overwrite: bool = False,
+        calibration=None,
+        params=None,
+    ):
+        """Compute and save ``lizMov.mat`` from OE accelerometer data (Python pipeline)."""
+        from eye_tracking_system_tools.preprocessing.lizard_movement import (
+            compute_and_save_lizard_movement,
+        )
+
+        return compute_and_save_lizard_movement(
+            self,
+            overwrite=overwrite,
+            params=params,
+            calibration=calibration,
+        )
 
     def apply_missing_frame_correction(
         self,

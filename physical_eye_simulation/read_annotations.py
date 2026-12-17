@@ -3,12 +3,12 @@
 Run with Blender headless::
 
     /Applications/Blender.app/Contents/MacOS/Blender -b \\
-      development/eye_simulation/annotations/pogona_eye_annotations.blend \\
-      --python development/eye_simulation/read_annotations.py
+      development/conicoid/eye_simulation/annotations/pogona_eye_annotations.blend \\
+      --python development/conicoid/eye_simulation/read_annotations.py
 
 Or, after the user returns a edited copy::
 
-    ... -b /path/to/returned.blend --python development/eye_simulation/read_annotations.py
+    ... -b /path/to/returned.blend --python development/conicoid/eye_simulation/read_annotations.py
 """
 
 from __future__ import annotations

@@ -610,7 +610,7 @@ def export_double_steps(
 
 def main(argv: list[str] | None = None) -> int:
     repo = Path(__file__).resolve().parents[3]
-    default_out = repo / "development" / "movement_associated_nystagmus" / PLOT_ID
+    default_out = repo / "development" / "paper_revisions" / "movement_associated_nystagmus" / PLOT_ID
     parser = argparse.ArgumentParser(
         description="Back-and-forth sequences after large saccades vs lizMov head labels."
     )

@@ -385,7 +385,7 @@ def export_double_steps_move_only(
 def main(argv: list[str] | None = None) -> int:
     repo = Path(__file__).resolve().parents[3]
     default_out = (
-        repo / "development" / "movement_associated_nystagmus" / "double_steps_rev_verbatim" / PLOT_ID
+        repo / "development" / "paper_revisions" / "movement_associated_nystagmus" / "double_steps_rev_verbatim" / PLOT_ID
     )
     parser = argparse.ArgumentParser(
         description="Back-and-forth sequences after large saccades, head-moving periods only."

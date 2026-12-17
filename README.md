@@ -205,7 +205,7 @@ python scripts/validate_preprocessing_gui_load.py `
   --experiment-path D:\sample_data_for_eye_repo --animal PV_106 --block 015
 ```
 
-See `development/PREPROCESSING_GUI_ACCEPTANCE.md` for scope and known gaps.
+See `development/build_records/PREPROCESSING_GUI_ACCEPTANCE.md` for scope and known gaps.
 
 ## Project Structure
 

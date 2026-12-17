@@ -3,7 +3,7 @@
 `src/eye_tracking_system_tools/preprocessing/batch/` holds the steps that take a day of raw
 blocks to "ready for verification and saccade detection" without someone at the GUI, plus
 spike sorting. They were first run on PV_210, 2026-12-03 (day 3) on the lab's compute server.
-The originals that ran then are kept unchanged in `development/server_batch/`.
+The originals that ran then are kept unchanged in `development/ephys_analysis/server_batch/`.
 
 ```bash
 python -m eye_tracking_system_tools.preprocessing.batch            # list the steps

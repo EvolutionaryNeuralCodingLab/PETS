@@ -49,7 +49,7 @@ Conicoid (Swirski's pupil-on-sphere fit) is the gaze analysis to trust. Kerr sta
 - **Focal length** comes from `analysis/LR_focal_length.csv` (`L_focal_length`, `R_focal_length`, in pixels), else the documented 652.6 px fallback (QILENS 3.7 mm on OV5647, scaled to 640 px). The source is recorded in `conicoid_fit_meta_<tag>.json` and in the comparison summary. Calibration's `LR_pix_size.csv` is not used: it is millimetres per pixel at the eye, not the sensor pixel pitch, so it does not give a focal length.
 - **Sphere method** is Swirski 2D with RANSAC on. Dierkes 3D is selectable but provisional: it has not been validated against ground truth.
 
-`examples/compare_kerr_conicoid_ground_truth.py` scores both methods against the synthetic Blender grid in `development/kerr_relative_error/` with the same 3D-angle function.
+`examples/compare_kerr_conicoid_ground_truth.py` scores both methods against the synthetic Blender grid in `development/conicoid/kerr_relative_error/` with the same 3D-angle function.
 
 ## Block folder layout
 

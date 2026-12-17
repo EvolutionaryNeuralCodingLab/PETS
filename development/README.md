@@ -1,15 +1,22 @@
-# Development / agent workspace
+# development/
 
-This folder holds **Cursor-agent and internal development artifacts** — implementation plans, interview prompts, scratch scripts, and handoff notes. These files are not part of the shipped product; end users should use `README.md` and `SETUP_INSTRUCTIONS.md` at the repo root.
+Work in progress, and the record of how finished work was built. This folder lives **only on working branches**; main never has it, and nothing on main points into it (see the plan in the lab's Data analysis channel, and `docs/branches.md` once it exists).
 
-## Layout
+One folder per piece of work. Each has a `README.md`: what it is, its branch, its status, and what has graduated from it to `src/`.
 
-| Path | Contents |
-|------|----------|
-| `plans/` | Locked implementation specs (preprocessing GUI, block annotator, event explorer) |
-| `prompts/` | Agent context prompts and session handoffs |
-| `scratch/` | One-off probes, reference prototypes (`GUI_example.py`), debug helpers |
+| Folder | Piece of work | Status |
+|---|---|---|
+| `conicoid/` | Conicoid (Swirski) as the main gaze route, with Kerr as the check | **In progress** |
+| `left_eye_haze/` | Left eye on hazy videos: DLC retrain and reprocessing | **In progress** |
+| `ephys_analysis/` | Ephys analysis: talk figures, server batch scripts, arena brightness | Record |
+| `paper_revisions/` | Analyses for the published paper's revisions | Record |
+| `notebooks/` | The notebook front ends used before the GUIs | Record |
+| `build_records/` | Plans, prompts, scratch work and old pipelines from building PETS | Record |
 
-## Active work
+**In progress**: work continues here, on its working branch. **Record**: kept so it can be gone back to; nothing new is added.
 
-**Preprocessing GUI** — resume from `prompts/PREPROCESSING_GUI_HANDOFF.md` and follow `plans/PREPROCESSING_GUI_AGENT_PLAN.md`.
+When a piece is finished and tested, its code goes into `src/` (a new subfolder or an existing module), by a short `graduate/<module>` branch cut from main. Its folder here stays as the record of how it was built.
+
+`LAYOUT_BEFORE_2026-12-16.md` maps where every file was before this folder was arranged this way.
+
+Large files stay out of git (see `.gitignore`): `conicoid/Lizard_MRI/`, the Blender `.blend` files and `conicoid/eye_simulation/cache/`.

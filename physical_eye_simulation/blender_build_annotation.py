@@ -25,9 +25,9 @@ if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
 from physical_eye_simulation.mesh_frames import obj_yup_to_blender_zup  # noqa: E402
 
-CACHE = REPO / "development" / "eye_simulation" / "cache"
-OUT = REPO / "development" / "eye_simulation" / "annotations" / "pogona_eye_annotations.blend"
-README = REPO / "development" / "eye_simulation" / "annotations" / "README.md"
+CACHE = REPO / "development" / "conicoid" / "eye_simulation" / "cache"
+OUT = REPO / "development" / "conicoid" / "eye_simulation" / "annotations" / "pogona_eye_annotations.blend"
+README = REPO / "development" / "conicoid" / "eye_simulation" / "annotations" / "README.md"
 
 
 def _guesses_in_blender_frame(guesses: dict) -> dict:

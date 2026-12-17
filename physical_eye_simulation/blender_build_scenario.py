@@ -27,7 +27,7 @@ from physical_eye_simulation.mesh_frames import obj_yup_to_blender_zup  # noqa: 
 
 # The decimated MRI meshes stay local (not in git); this is where the prep step
 # writes them. Override with --cache-dir.
-CACHE = REPO / "development" / "eye_simulation" / "cache"
+CACHE = REPO / "development" / "conicoid" / "eye_simulation" / "cache"
 ANNOT = REPO / "physical_eye_simulation" / "geometry"
 OUT_ROOT = REPO / "outputs" / "physical_eye_simulation_runs"
 

@@ -16,7 +16,7 @@ from physical_eye_simulation.mesh_frames import obj_yup_to_blender_zup
 
 REPO = Path(__file__).resolve().parents[1]
 GEOM = REPO / "physical_eye_simulation" / "geometry"
-CACHE = REPO / "development" / "eye_simulation" / "cache"
+CACHE = REPO / "development" / "conicoid" / "eye_simulation" / "cache"
 SIDES = ("right", "left")
 
 

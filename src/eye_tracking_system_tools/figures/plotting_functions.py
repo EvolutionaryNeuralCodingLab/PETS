@@ -2,7 +2,7 @@
 Vignette plotting helpers restored for reproduction scripts (Figs 2b, 3a–c).
 
 ``plot_zoomed_in_with_head_rate`` is ported from
-``development/old_pipelines_for_ref/single_block_plots_clean.ipynb`` (cell 41),
+``development/build_records/old_pipelines_for_ref/single_block_plots_clean.ipynb`` (cell 41),
 simplified to the light theme only (the notebook also had an unused dark
 theme).
 """

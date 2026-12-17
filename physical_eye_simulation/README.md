@@ -92,7 +92,7 @@ for smoke tests; 1° grids are slow.
 ### MRI-mesh renders (occlusion by the real eye)
 
 With the decimated MRI meshes available locally (not in git; default
-`development/eye_simulation/cache/<side>_eye_decimated.obj`), the full eye can
+`development/conicoid/eye_simulation/cache/<side>_eye_decimated.obj`), the full eye can
 be rendered around the pupil, so the eye's own anatomy can hide part of it.
 One command runs the whole example (both eyes, one pivot, one camera
 distance), and writes a README with the run's numbers next to its outputs:

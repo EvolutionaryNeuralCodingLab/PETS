@@ -97,7 +97,7 @@ exactly. A new analysis should choose explicitly.
 
 `tests/test_ephys_analysis_pv210.py` checks the counts and curves against the stored report
 outputs. It is skipped when the lab drive isn't mounted. The report's own scripts stay, as they
-ran, in `development/talk_figures/`.
+ran, in `development/ephys_analysis/talk_figures/`.
 
 Day 1–2 and day 4 enter only through this package: add their blocks to a config.
 

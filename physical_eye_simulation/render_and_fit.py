@@ -4,13 +4,13 @@ Two stages:
 
 1. Build + render (Blender)::
 
-       Blender -b --python development/eye_simulation/blender_build_scenario.py -- \\
+       Blender -b --python development/conicoid/eye_simulation/blender_build_scenario.py -- \\
          --side right --pivot eye_centre --distance 13 --step 2
        Blender -b outputs/.../scenario.blend -a
 
 2. Fit (this script, conda env)::
 
-       python -m development.eye_simulation.render_and_fit \\
+       python -m development.conicoid.eye_simulation.render_and_fit \\
          --scenario outputs/pogona_eye_simulation/right/eye_centre/d13mm
 """
 

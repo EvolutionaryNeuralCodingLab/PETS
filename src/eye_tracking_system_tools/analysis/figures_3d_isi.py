@@ -2,7 +2,7 @@
 
 Ports ``export_inter_saccade_intervals_density_traces_from_blocks`` (log-scale) and
 ``export_inter_saccade_intervals_density_traces_from_blocks_LINEAR`` (linear-scale)
-from ``development/old_pipelines_for_ref/inter_saccade_interval_clean.ipynb`` into the
+from ``development/build_records/old_pipelines_for_ref/inter_saccade_interval_clean.ipynb`` into the
 analysis package, driven by :class:`EventTables` instead of a raw ``block_collection``.
 
 Algorithm summary (see notebook for the original derivation):

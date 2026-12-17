@@ -53,10 +53,11 @@ def test_behavior_tab_writes_csv(behavior_sample_block_path, qapp_session, tmp_p
     ensure_config_template(tmp_path)
     config = load_config(None, tmp_path)
     state = GuiState(output_folder=tmp_path)
+    from conftest import block_ids
+
+    ids = block_ids(behavior_sample_block_path)
     block = BlockHandle(
-        animal_call="PV_126",
-        experiment_date="2024_07_18",
-        block_num="006",
+        **ids,
         block_path=behavior_sample_block_path,
         path_to_animal_folder=behavior_sample_block_path.parents[2],
     )
@@ -65,11 +66,13 @@ def test_behavior_tab_writes_csv(behavior_sample_block_path, qapp_session, tmp_p
     tab = BehaviorTab(state, config)
     tab.set_block(block)
     assert tab.isEnabled()
+    # Picking a block no longer loads lizMov by itself; press "Load lizMov".
+    tab._run_load_lizmov(silent=True)
     assert tab._rolling_df is not None
     assert len(tab._movement_plot.plot_widget.listDataItems()) == 1
 
     tab._run_export()
-    out_path = block.analysis_path / "block_006_behavior_state.csv"
+    out_path = block.analysis_path / f"block_{ids['block_num']}_behavior_state.csv"
     assert out_path.is_file()
     exported = pd.read_csv(out_path)
     assert list(exported.columns) == ["start_time", "end_time", "annotation"]

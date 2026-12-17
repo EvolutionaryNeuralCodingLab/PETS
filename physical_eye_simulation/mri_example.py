@@ -65,7 +65,7 @@ def _parse_args(argv=None) -> argparse.Namespace:
     p.add_argument("--step-deg", type=float, default=1.0)
     p.add_argument("--sides", nargs="+", choices=SIDES, default=list(SIDES))
     p.add_argument("--out", type=Path, default=Path("outputs/physical_eye_simulation_runs/mri_example"))
-    p.add_argument("--cache-dir", type=Path, default=REPO / "development" / "eye_simulation" / "cache")
+    p.add_argument("--cache-dir", type=Path, default=REPO / "development" / "conicoid" / "eye_simulation" / "cache")
     p.add_argument("--blender", default="/Applications/Blender.app/Contents/MacOS/Blender")
     p.add_argument("--showcase-frames", type=int, default=360)
     p.add_argument("--overlay-step-deg", type=int, default=5)

@@ -33,14 +33,14 @@ Reproduction PDF baseline (copy into run ``figures/repro_baseline/``)::
         --out-root outputs --tag paper_events
 
 Flexible per-figure paper tool (block checklist before each panel, params
-overrides, dated export): ``development/flexible_paper_figures_tool.ipynb``.
+overrides, dated export): ``development/notebooks/flexible_paper_figures_tool.ipynb``.
 Catalog / GUI / export live in ``figure_catalog.py``, ``paper_gui.py``,
 ``paper_export.py``. Covers Fig 2c–2j, 1e (from a finalized jitter export),
 and Fig 3a–3f. The all-at-once driver remains ``analysis_figure_suite.ipynb``.
 
 Velocity / threshold tool — minimal **desktop Tk window**: both-eye speed
 traces + draggable threshold (deg or px). Notebook:
-``development/parameter_visualization_tool.ipynb``, or CLI::
+``development/notebooks/parameter_visualization_tool.ipynb``, or CLI::
 
     MPLCONFIGDIR=.mplconfig PYTHONPATH=src python -m eye_tracking_system_tools.analysis.param_tune_gui \
         --registry configs/mouse_M_002_blocks.yaml \
@@ -51,12 +51,12 @@ view. **Save thr → YAML** writes ``speed_threshold_deg_per_frame`` in degrees 
 
 Jitter mounts — full interactive pipeline (browse blocks → tag modular/rigid/mouse
 → calibrate pixel size → pick epochs → histograms):
-``development/jitter_mount_pipeline.ipynb``.
+``development/notebooks/jitter_mount_pipeline.ipynb``.
 The widgets live in ``jitter_gui.py``; ``jitter_epochs.py`` stays headless.
 
 Eye-movement span (tool 1) — browse blocks with eye CSVs → full-range + p5–p95
 spans in degrees and pixels:
-``development/eye_span_pipeline.ipynb``
+``development/notebooks/eye_span_pipeline.ipynb``
 (``JitterBlockBrowser(require="eye")`` + ``span_gui.SpanCharacteristicsPanel``;
 headless: ``python -m eye_tracking_system_tools.analysis.eye_movement_span``).
 
@@ -115,7 +115,7 @@ Jitter *correction* itself (video cross-correlation, ``correct_jitter``) belongs
 the preprocessing GUI; this package only reads the resulting
 ``analysis/jitter_report_dict.pkl`` and quantifies residual camera movement.
 
-Editable figure walkthrough: ``development/analysis_figure_suite.ipynb``.
+Editable figure walkthrough: ``development/notebooks/analysis_figure_suite.ipynb``.
 
 Per-block saccade finalize (preprocessing GUI **Saccades** tab)
 ----------------------------------------------------------------
@@ -136,7 +136,7 @@ After Kerr angles exist, use the preprocessing GUI:
 
 ``pipeline.build_event_tables(..., prefer_finalized=True)`` (default) loads those
 files when present instead of re-detecting. Compile across a registry with
-``development/compile_block_saccades.ipynb``; the flexible paper tool exposes
+``development/notebooks/compile_block_saccades.ipynb``; the flexible paper tool exposes
 ``USE_FINALIZED_SACCADES`` (default True). Helpers live in ``saccade_export.py``.
 
 Mouse / pogona supplementary: point ``flexible_paper_figures_tool.ipynb`` at

@@ -132,14 +132,23 @@ def apply_display_transforms(
     saccade_circle_radius: int = 18,
     saccade_circle_margin: int = 28,
     saccade_circle_thickness: int = 2,
+    extra_overlays: list | None = None,
+    keypoints=None,
 ) -> np.ndarray:
     """
     Build display image: ellipse overlay on raw frame coords, then display-only flips.
     Optional green corner circle marks an active saccade on this eye panel.
+    ``extra_overlays``: ``(df, frame_col, rgb_color)`` tables drawn after the annotation ellipse
+    (the Position QC review draws the original and the proposed ellipse this way).
     """
     out = arr
     if show_annotations and frame_idx is not None:
         out = draw_ellipse_overlay(out, ellipse_df, frame_col, int(frame_idx))
+    if extra_overlays and frame_idx is not None:
+        for df, col, color in extra_overlays:
+            out = draw_ellipse_overlay(out, df, col, int(frame_idx), color=color, thickness=1)
+    if keypoints is not None and frame_idx is not None:
+        out = draw_keypoints(out, keypoints, int(frame_idx))
     if saccade_active:
         out = draw_saccade_circle(
             out,
@@ -191,8 +200,10 @@ def draw_ellipse_overlay(
 
     cx, cy = _col("center_x"), _col("center_y")
     w_raw, h_raw, phi_raw = _col("width"), _col("height"), _col("phi")
-    if any(v is None or pd.isna(v) for v in (cx, cy, w_raw, h_raw, phi_raw)):
+    if any(v is None or pd.isna(v) for v in (cx, cy, w_raw, h_raw)):
         return frame
+    if phi_raw is None or pd.isna(phi_raw):
+        phi_raw = 0.0  # the pipeline leaves phi NaN for near-circles: orientation does not matter
     out = frame.copy()
     x = int(round(float(cx)))
     y = int(round(float(cy)))
@@ -208,6 +219,35 @@ def draw_ellipse_overlay(
     elif str(phi_unit).strip().lower() == "radians":
         phi = float(np.degrees(phi))
     cv2.ellipse(out, (x, y), (w, h), phi, 0, 360, tuple(int(c) for c in color), int(thickness))
+    return out
+
+
+LOW_LIKELIHOOD_RGB = (255, 230, 0)    # yellow
+HIGH_LIKELIHOOD_RGB = (0, 90, 255)    # blue
+
+
+def likelihood_rgb(p: float) -> tuple[int, int, int]:
+    """Yellow at likelihood 0, blue at 1, straight in between."""
+    t = float(np.clip(p, 0.0, 1.0)) if np.isfinite(p) else 0.0
+    return tuple(int(round(a + (b - a) * t)) for a, b in zip(LOW_LIKELIHOOD_RGB, HIGH_LIKELIHOOD_RGB))
+
+
+def draw_keypoints(frame: np.ndarray, keypoints, frame_idx: int, *, radius: int = 3) -> np.ndarray:
+    """DLC points of one video frame, coloured by likelihood.
+
+    ``keypoints`` is ``(X, Y, L, cutoff)`` with rows = video frames. Points above ``cutoff`` (the
+    ones the fit used) are filled; points at or below it are drawn as rings.
+    """
+    X, Y, L, cutoff = keypoints
+    if frame_idx < 0 or frame_idx >= len(L):
+        return frame
+    out = frame.copy()
+    for x, y, p in zip(X[frame_idx], Y[frame_idx], L[frame_idx]):
+        if not (np.isfinite(x) and np.isfinite(y)):
+            continue
+        used = cutoff is None or (np.isfinite(p) and p > cutoff)
+        cv2.circle(out, (int(round(x)), int(round(y))), radius, likelihood_rgb(p),
+                   -1 if used else 1, cv2.LINE_AA)
     return out
 
 
@@ -322,6 +362,8 @@ class VideoPanel(QtWidgets.QWidget):
         self._no_upscale = True
         self._fast_scale = False
         self._last_frame_idx: int | None = None
+        self._extra_overlays: list = []
+        self._keypoints = None
 
         layout = QtWidgets.QVBoxLayout(self)
         self._title = QtWidgets.QLabel(title)
@@ -349,6 +391,14 @@ class VideoPanel(QtWidgets.QWidget):
     ) -> None:
         self._ellipse_df = df
         self._frame_col = frame_col
+
+    def set_extra_overlays(self, overlays: list | None) -> None:
+        """``(df, frame_col, rgb_color)`` ellipse tables to draw on every frame (None clears)."""
+        self._extra_overlays = list(overlays or [])
+
+    def set_keypoints(self, keypoints) -> None:
+        """``(X, Y, L, cutoff)`` DLC points per video frame, or None to hide them."""
+        self._keypoints = keypoints
 
     def set_flip_horizontal(self, enabled: bool) -> None:
         self._flip_h = bool(enabled)
@@ -438,6 +488,8 @@ class VideoPanel(QtWidgets.QWidget):
             flip_horizontal=self._flip_h,
             flip_vertical=self._flip_v,
             saccade_active=self._saccade_active,
+            extra_overlays=self._extra_overlays,
+            keypoints=self._keypoints,
         )
         qimg = numpy_array_to_qimage(arr)
         if target_size is None:

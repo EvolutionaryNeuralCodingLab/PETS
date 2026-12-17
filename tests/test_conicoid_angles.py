@@ -20,6 +20,7 @@ REPO = Path(__file__).resolve().parents[1]
 SIM_CSV = (
     REPO
     / "development"
+    / "conicoid"
     / "kerr_relative_error"
     / "ellipse_angle_mapping_correct_diameter_08mm_distance_13mm.csv"
 )

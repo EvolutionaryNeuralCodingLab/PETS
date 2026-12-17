@@ -102,6 +102,8 @@ def test_new_blocks_hold_and_leave(tmp_path, cfg):
     rows = json.load(open(log_path))
     assert len(rows) == 5 and all(r[4] for r in rows)
     assert (dest / 'arena_videos' / 'info.yaml').exists()
+    assert (dest / 'analysis').is_dir() and not any((dest / 'analysis').iterdir())
+    assert not (tmp_path / 'Unsorted' / 'analysis').exists()
 
     # second run: the held trial is completed in Unsorted, the arena of block_001 is not offered again
     (tmp_path / 'Unsorted' / 'RE_cam' / 'X_d5t2' / 'X_d5t2_info.json').write_text(json.dumps({'frames_recorded': 50, 'framerate': 60}))

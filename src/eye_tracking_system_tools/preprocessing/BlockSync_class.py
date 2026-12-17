@@ -148,6 +148,7 @@ class BlockSync:
         self.anchor_vid_name = None
         self.arena_frame_val_list = None
         self.analysis_path = self.block_path / 'analysis'
+        self._ensure_analysis_folder()
 
         def _resolve_eye_folder(root_path):
             if not root_path.exists():
@@ -292,6 +293,13 @@ class BlockSync:
     # ============================================================================
     # INITIALIZATION AND SETUP
     # ============================================================================
+
+    def _ensure_analysis_folder(self):
+        """Make block/analysis when the block exists and has none: every step writes there,
+        and a block made by hand or by an older organizer may lack it."""
+        if self.block_path.is_dir() and not self.analysis_path.exists():
+            self.analysis_path.mkdir()
+            print(f'created {self.analysis_path}')
 
     def get_sample_rate(self):
         """

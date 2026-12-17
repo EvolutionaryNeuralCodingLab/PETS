@@ -13,9 +13,10 @@ Running again is safe and is how blocks are completed later:
 - everything not placed stays in Unsorted, with the reason.
 
 Destination: ``<animal_root>/<YYYY_MM_DD>/block_NNN/{oe_files/<session>, eye_videos/LE/<trial>,
-eye_videos/RE/<trial>, arena_videos, imu/<Recording_*.csv>}``.
+eye_videos/RE/<trial>, arena_videos, imu/<Recording_*.csv>, analysis}``.
 ``apply`` moves (renames, same drive only) and writes a log: one row per move,
-``[src, dst, [files, bytes] before, [files, bytes] after, ok]``.
+``[src, dst, [files, bytes] before, [files, bytes] after, ok]``. Every block it moved files into
+gets an empty ``analysis/`` folder if it has none, where the preprocessing steps write.
 """
 from __future__ import annotations
 
@@ -313,6 +314,14 @@ def report(P: Plan, root, out=print):
 
 
 # ----------------------------------------------------------------------------------------- apply
+def _block_dir(dst, animal_root):
+    """<animal_root>/<day>/block_NNN for a destination inside a block, else None."""
+    parts = os.path.relpath(dst, animal_root).split(os.sep)
+    if len(parts) >= 3 and parts[1].startswith('block_'):
+        return os.path.join(animal_root, parts[0], parts[1])
+    return None
+
+
 def apply(P: Plan, cfg, log=print) -> str:
     moves = P.moves()
     if not moves:
@@ -341,6 +350,14 @@ def apply(P: Plan, cfg, log=print) -> str:
         with open(path, 'w') as f:
             json.dump(done, f, indent=1)
         log(f"  {'ok ' if before == after else 'DIFFERENT'} {r.src} -> {r.dst}")
+    made = []
+    for b in sorted({_block_dir(r.dst, cfg['animal_root']) for r in moves} - {None}):
+        a = os.path.join(b, 'analysis')
+        if not os.path.isdir(a):
+            os.makedirs(a)
+            made.append(a)
+    if made:
+        log(f'  made {len(made)} analysis/ folder(s)')
     bad = [m for m in done if not m[4]]
     log(f'{len(done)} moves, {len(bad)} with a different size after; log: {path}')
     if bad:

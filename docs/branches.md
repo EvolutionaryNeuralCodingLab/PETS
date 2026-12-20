@@ -46,7 +46,7 @@ Most work since May 2026 is on one line of branches whose tip is `ephys_analysis
 
 1. this rule and its check;
 2. foundations: environments, package setup, utilities, the preprocessing core;
-3. geometry: ellipse fitting, conicoid, Kerr, rotation correction, the physical eye simulation;
+3. geometry: Kerr (the default), the core conicoid maths (experimental) and the physical eye simulation. Ellipse fine-tuning and running conicoid on recorded blocks stay in progress;
 4. the GUIs: Block Annotator, Event Explorer, Preprocessing GUI;
 5. analysis and figures;
 6. ephys and batch processing.

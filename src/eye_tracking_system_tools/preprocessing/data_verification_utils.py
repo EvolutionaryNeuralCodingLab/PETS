@@ -29,15 +29,24 @@ def load_eye_data(block):
 
 
 def horizontal_flip_eye_data(df: pd.DataFrame, frame_width: int) -> pd.DataFrame:
+    """Reflect centers about the vertical midline and reflect major-axis ``phi``.
+
+    Stored ``phi`` is radians (ellipse geometry v2). Reflection about a
+    vertical axis maps ``phi -> (π - phi) mod π``.
+    """
     df2 = df.copy()
     df2["center_x"] = frame_width - df2["center_x"]
-    df2["phi"] = (180 - df2["phi"]) % 360
+    df2["phi"] = (np.pi - df2["phi"]) % np.pi
     return df2
 
 
 def rotate_phi_only(df: pd.DataFrame) -> pd.DataFrame:
+    """Physically rotate ellipse orientation by +π/2 (Verify ``Phi+90``).
+
+    Axes are already canonical (``width`` major); this does **not** swap axes.
+    """
     df2 = df.copy()
-    df2["phi"] = (df2["phi"] + 90) % 360
+    df2["phi"] = (df2["phi"] + 0.5 * np.pi) % np.pi
     return df2
 
 
@@ -218,10 +227,15 @@ def interactive_ellipse_corrector(
                 y = int(round(cy))
                 w = int(row.get("width", 0))
                 h = int(row.get("height", 0))
-                phi = float(row.get("phi", 0.0))
+                phi_raw = row.get("phi", 0.0)
                 w = max(w, 1)
                 h = max(h, 1)
-                cv2.ellipse(annotated, (x, y), (w, h), phi, 0, 360, (0, 255, 0), 2)
+                # Eye tables store phi in radians; OpenCV expects degrees.
+                if pd.isna(phi_raw):
+                    phi_deg = 0.0
+                else:
+                    phi_deg = float(np.degrees(float(phi_raw)))
+                cv2.ellipse(annotated, (x, y), (w, h), phi_deg, 0, 360, (0, 255, 0), 2)
 
         disp = cv2.flip(annotated, 0)
         cv2.imshow("Frame", disp)
@@ -254,16 +268,64 @@ def interactive_eye_data_corrector_synced(block, eye, ref_point_xy=None):
     interactive_ellipse_corrector(df_orig, video, eye_lc, ref_point_xy=ref_point_xy, block=block)
 
 
+def _center_pair_has_samples(df: pd.DataFrame | None, x_col: str, y_col: str) -> bool:
+    """True when both columns exist and at least one row has a finite pair."""
+    if df is None or x_col not in getattr(df, "columns", []) or y_col not in df.columns:
+        return False
+    x = pd.to_numeric(df[x_col], errors="coerce")
+    y = pd.to_numeric(df[y_col], errors="coerce")
+    return bool((x.notna() & y.notna()).any())
+
+
+def corrected_centers_usable(df: pd.DataFrame | None) -> bool:
+    """True when jitter-corrected pupil centers have at least one finite sample."""
+    return _center_pair_has_samples(df, "center_x_corrected", "center_y_corrected")
+
+
+def raw_centers_usable(df: pd.DataFrame | None) -> bool:
+    """True when uncorrected ellipse centers have at least one finite sample."""
+    return _center_pair_has_samples(df, "center_x", "center_y")
+
+
+def promote_raw_centers_to_corrected(df: pd.DataFrame) -> pd.DataFrame:
+    """Copy ``center_x`` / ``center_y`` into the corrected-center columns.
+
+    Downstream eye export and Kerr angles read ``center_x_corrected`` and
+    ``center_y_corrected``. This keeps the raw ellipse centers for a block that
+    skips jitter correction.
+    """
+    if not raw_centers_usable(df):
+        raise ValueError(
+            "center_x / center_y have no finite samples to use as corrected centers."
+        )
+    out = df.copy()
+    out["center_x_corrected"] = pd.to_numeric(out["center_x"], errors="coerce")
+    out["center_y_corrected"] = pd.to_numeric(out["center_y"], errors="coerce")
+    return out
+
+
 def export_corrected_eye_data(block, include_rotation_pickle=False):
     """
     Overwrite the eye-data CSVs in block.analysis_path.
     If include_rotation_pickle is True and block has rotation attributes, also write
     rotate_eye_data_params.pkl (e.g. when using rotation in verification).
     """
+    from eye_tracking_system_tools.preprocessing.ellipse_geometry_meta import (
+        write_ellipse_geometry_meta,
+    )
+
     analysis_path = Path(block.analysis_path)
     analysis_path.mkdir(parents=True, exist_ok=True)
     block.left_eye_data.to_csv(analysis_path / "left_eye_data.csv", index=True)
     block.right_eye_data.to_csv(analysis_path / "right_eye_data.csv", index=True)
+    write_ellipse_geometry_meta(
+        analysis_path,
+        extra={
+            "source": "export_corrected_eye_data",
+            "block_num": getattr(block, "block_num", None),
+            "animal_call": getattr(block, "animal_call", None),
+        },
+    )
     if include_rotation_pickle and hasattr(block, "left_rotation_matrix"):
         rot_dict = {
             "left_rotation_matrix": block.left_rotation_matrix,
@@ -274,3 +336,19 @@ def export_corrected_eye_data(block, include_rotation_pickle=False):
         with open(analysis_path / "rotate_eye_data_params.pkl", "wb") as f:
             pickle.dump(rot_dict, f)
     print(f"Exported corrected eye data to {analysis_path}")
+
+
+def export_current_kerr_refs(block, filename: str = "self_kerr_refs.csv") -> Path:
+    """Save Kerr reference coordinates from ``block`` to analysis folder CSV."""
+    analysis_path = Path(block.analysis_path)
+    analysis_path.mkdir(parents=True, exist_ok=True)
+    vals = {
+        "kerr_ref_r_x": getattr(block, "kerr_ref_r_x", np.nan),
+        "kerr_ref_r_y": getattr(block, "kerr_ref_r_y", np.nan),
+        "kerr_ref_l_x": getattr(block, "kerr_ref_l_x", np.nan),
+        "kerr_ref_l_y": getattr(block, "kerr_ref_l_y", np.nan),
+    }
+    out_path = analysis_path / filename
+    pd.DataFrame([vals]).to_csv(out_path, index=False)
+    print(f"Kerr refs exported to: {out_path}")
+    return out_path

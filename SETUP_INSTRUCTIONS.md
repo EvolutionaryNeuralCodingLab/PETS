@@ -1,56 +1,82 @@
-# Setup Instructions for eye_repo Environment
+# Setup Instructions for PETS
 
-## Quick Setup
+## Quick setup
 
-1. **Activate your existing conda environment:**
-   ```bash
-   conda activate eye_repo
-   ```
+### Windows
 
-2. **Verify Python version:**
-   ```bash
-   python --version
-   # Should show: Python 3.10.19
-   ```
+```powershell
+cd D:\path\to\PETS
+conda env create -f environment_win.yml
+conda activate eye_repo_win
+pip install -e .
+```
 
-3. **Install/update dependencies:**
-   ```bash
-   pip install -r requirements.txt
-   pip install -e .
-   ```
+Or: `powershell -ExecutionPolicy Bypass -File scripts\setup_eye_repo_windows.ps1`
 
-4. **Verify pathlib is available:**
-   ```bash
-   python -c "import pathlib; print('OK')"
-   ```
+### Linux
 
-## Jupyter Notebook Setup
+```bash
+cd /path/to/PETS
+conda env create -f environment_linux.yml
+conda activate eye_repo_linux
+```
 
-**Important**: Make sure your Jupyter notebook is using the `eye_repo` kernel:
+Or: `bash scripts/setup_eye_repo_linux.sh`
 
-1. **Install ipykernel in the eye_repo environment:**
-   ```bash
-   conda activate eye_repo
-   pip install ipykernel
-   ```
+### macOS
 
-2. **Register the environment as a Jupyter kernel:**
-   ```bash
-   python -m ipykernel install --user --name eye_repo --display-name "Python (eye_repo)"
-   ```
+```bash
+cd /path/to/PETS
+conda env create -f environment_mac.yml
+conda activate eye_repo_mac
+```
 
-3. **In Jupyter/VS Code:**
-   - Select the kernel: "Python (eye_repo)" or "eye_repo"
-   - In VS Code: Press `Ctrl+Shift+P` → "Python: Select Interpreter" → Choose the `eye_repo` environment
+Or: `bash scripts/setup_eye_repo_mac.sh`
+
+Do **not** use `environment_linux.yml` on macOS — it pulls Linux-only packages (`libegl`, `xcb-util-cursor`) that are unavailable on `osx-arm64` / `osx-64`.
+
+## Environment files
+
+| File | Env name | Platform |
+|------|----------|----------|
+| `environment_win.yml` | `eye_repo_win` | Windows (pip PyQt6 + opencv-python-headless) |
+| `environment_linux.yml` | `eye_repo_linux` | Linux (conda-forge PyQt + OpenCV) |
+| `environment_mac.yml` | `eye_repo_mac` | macOS (pip PyQt6 + opencv-python-headless) |
+
+Both environments support: Jupyter notebooks, `BlockSync` preprocessing, Block Annotator, Preprocessing GUI, and Event Explorer.
+
+## Jupyter kernel
+
+```bash
+conda activate eye_repo_win   # or eye_repo_linux / eye_repo_mac
+python -m ipykernel install --user --name eye_repo --display-name "Python (PETS)"
+```
+
+In VS Code / Jupyter, select kernel **Python (PETS)**.
+
+## Verify installation
+
+```bash
+python examples/smoke_preprocessing_imports.py
+```
+
+Headless GUI smoke (optional):
+
+```bash
+export QT_QPA_PLATFORM=offscreen   # macOS / Linux
+pytest tests/test_preprocessing_gui_phase0.py -q
+```
+
+Windows PowerShell: `$env:QT_QPA_PLATFORM = "offscreen"` before `pytest`.
 
 ## Troubleshooting
 
-### If pathlib import fails:
-- Make sure you're using Python 3.4+ (pathlib is standard library)
-- Check that you're in the correct conda environment: `conda activate eye_repo`
-- Verify the interpreter: `which python` (Linux/Mac) or `where python` (Windows)
+- **Wrong Python in Jupyter:** `conda activate eye_repo_win` (or `_linux`) before starting Jupyter.
+- **Windows DLL errors with OpenCV + Qt:** use `eye_repo_win` only — do not mix conda `opencv` with pip PyQt6.
+- **Linux headless / SSH:** run GUIs with a display, or use `QT_QPA_PLATFORM=offscreen` for pytest only.
 
-### If imports fail:
-- Reinstall the package: `pip install -e .`
-- Check Python path: `python -c "import sys; print(sys.path)"`
-- Verify the package is installed: `pip list | grep eye-tracking`
+## Copying to another machine
+
+Copy the **full repository** (not yml files alone). On the destination PC, run the platform setup script or `conda env create` + `pip install -e .` as above.
+
+Do **not** use `conda env export` snapshots from another machine as the primary env definition.

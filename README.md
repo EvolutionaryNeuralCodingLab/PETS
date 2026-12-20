@@ -15,34 +15,47 @@ The synchronization pipeline is designed to work with various recording formats,
 - Python 3.10 or higher
 - Conda (recommended) or pip
 
-### Installation Options
-You have three options for setting up the environment:
+### Installation (recommended)
 
-#### Option 1: Using Conda Environment (recommanded)
+Two conda environments cover the full repository (notebooks, preprocessing, all GUIs):
 
-```bash
-# Create environment from environment.yml
-conda env create -f environment.yml
-conda activate eye_repo
+| Platform | File | Env name |
+|----------|------|----------|
+| **Windows** | `environment_win.yml` | `eye_repo_win` |
+| **Linux** | `environment_linux.yml` | `eye_repo_linux` |
+| **macOS** | `environment_mac.yml` | `eye_repo_mac` |
 
-# Install package in development mode
+**Windows:**
+
+```powershell
+conda env create -f environment_win.yml
+conda activate eye_repo_win
 pip install -e .
 ```
 
-#### Option 2: Using pyproject.toml
+Or: `powershell -ExecutionPolicy Bypass -File scripts\setup_eye_repo_windows.ps1`
+
+**Linux:**
 
 ```bash
-pip install -e .
+conda env create -f environment_linux.yml
+conda activate eye_repo_linux
 ```
 
-This will install the package and all dependencies in development mode.
+(`environment_linux.yml` installs the package editable via pip; no separate `pip install` needed.)
 
-#### Option 3: Using requirements.txt
+Or: `bash scripts/setup_eye_repo_linux.sh`
+
+**macOS:**
 
 ```bash
-pip install -r requirements.txt
-pip install -e .
+conda env create -f environment_mac.yml
+conda activate eye_repo_mac
 ```
+
+Or: `bash scripts/setup_eye_repo_mac.sh`
+
+GUI dependencies use **pip** PyQt6 + headless OpenCV on Windows and macOS (avoids conda/pip OpenCV clashes and Linux-only system libs). Linux uses conda-forge PyQt and OpenCV.
 
 ### Verification
 
@@ -52,10 +65,151 @@ Run the smoke test to verify imports:
 python examples/smoke_preprocessing_imports.py
 ```
 
+## Block Annotator GUI
+
+Standalone PyQt6 app for synchronized review of arena + eye videos, Open Ephys traces, and event annotations on blocks with `analysis/final_sync_df.csv`.
+
+### Install and launch
+
+Use **`eye_repo_win`** (Windows), **`eye_repo_linux`** (Linux), or **`eye_repo_mac`** (macOS) — see [Setup](#installation-recommended).
+
+```powershell
+conda activate eye_repo_win
+python -m eye_tracking_system_tools.annotation.block_annotator --block "D:\path\to\block_015" --output "D:\path\to\annotator_output"
+```
+
+Add `--dialog` to show the setup dialog. Optional env vars: `PETS_ANNOTATOR_BLOCK`, `PETS_ANNOTATOR_OUTPUT`.
+
+Headless check (reads frames + builds QPixmap):
+
+```powershell
+python scripts/validate_block_annotator_load.py --block "D:\path\to\block_015" --output "D:\path\to\annotator_output"
+```
+
+On first run (dialog mode), pick an **output folder** (required). If `annotator_config.yaml` is missing there, a template is created with default event types: `saccade`, `blink`, `noise`, `pupil event`. Then select a **block folder** containing `analysis/final_sync_df.csv`.
+
+### Config (`annotator_config.yaml`)
+
+```yaml
+event_types:
+  - saccade
+  - blink
+  - noise
+  - pupil event
+default_range_half_width_ms: 100.0
+playback_fps: 60.0
+step_rows: 1
+```
+
+### Per-block output JSON
+
+Saved under the output folder as `{animal}_{date}_block_{num}_annotations.json` (date segment omitted when unknown). Schema version 1; each event has `timepoint_ms`, `start_ms`, `end_ms`, `range_half_width_ms`, frame IDs, and optional `note`. **Save replaces the full event list** (no merge-by-id in v1).
+
+### Controls
+
+- Transport: play/pause, slider, step buttons; speed 0.25×–4× (slow motion advances every row; fast-forward may skip rows).
+- Keyboard: Space (play/pause), R (reverse play), `[` / `]` (step ±1 row), `{` / `}` (jump ±N rows), M (mark event). See **Help → Keyboard shortcuts** in the app.
+- Arena: dropdown selects one arena MP4; L/R panels support raw display flip (display only) or annotated ellipse overlay.
+- OE trace: stream dropdown (HS / ADC / AUX), downsample factor for overview plot, playhead synced to `ms_axis`.
+
+### Tests
+
+```bash
+pytest tests/test_block_annotator.py -q
+```
+
+## Event Explorer GUI
+
+Second-stage PyQt6 app for browsing Block Annotator `*_annotations.json` events, inspecting time-aligned eye and EP traces (±ms window around `timepoint_ms = 0`), multi-trial averages, and NPZ export. **No video playback in v1.**
+
+### Install and launch
+
+Same env as the Block Annotator (`eye_repo_win` / `eye_repo_linux`):
+
+```powershell
+conda activate eye_repo_win
+python -m eye_tracking_system_tools.annotation.event_explorer --help
+```
+
+```powershell
+python -m eye_tracking_system_tools.annotation.event_explorer --json _annotator_out\PV_106_2025_09_04_block_015_annotations.json
+```
+
+Optional CLI: `--json PATH` (repeatable), `--json-list PATH`, `--scan-dir ROOT` (repeatable). With no args, the app opens and prompts **Add sources…** (JSON files, folders, recursive scan).
+
+### Session file (`*.explorer_session.json`)
+
+Manual **File → Save session**. Stores catalog sources, block path remap table, visible columns, ±window ms, stream toggles, OE HS channel list, normalization mode, and optional column overrides (`pupil_column`, `l_degrees_column`, `r_degrees_column`). On exit, if the session changed, you are prompted to save.
+
+### Export
+
+**File → Export selection** writes `explorer_export_{timestamp}.npz` and a sidecar `.json` (provenance, alignment, load-log excerpt) to a folder you choose.
+
+### Load log
+
+The **Load log** dock and an auto-written `explorer_load_{timestamp}.log` record eye CSV candidate lists, newest-file choice, frame vs `ms_axis` fallback, stale-sync decisions, and remap actions.
+
+### Tests
+
+```bash
+pytest tests/test_event_explorer.py -q
+```
+
+## Preprocessing GUI
+
+Tabbed PyQt6 app that runs the five preprocessing notebooks (sync, verify, Kerr, behavior,
+optional sync-free) on a `block_xxx/` folder. Replaces interactive notebook cells with native
+widgets (pyqtgraph plots, ellipse verifier, manual TTL dialog).
+
+### Launch
+
+```powershell
+conda activate eye_repo_win
+python -m eye_tracking_system_tools.annotation.preprocessing_gui `
+  --experiment-path D:\path\to\experiment --animal PV_106 --block 015
+```
+
+Add `--dialog` to pick experiment/animal/blocks interactively. Config persists as
+`preproc_gui_config.yaml` in your chosen output folder.
+
+### Tutorial — full block preprocessing for downstream analysis
+
+**Prerequisites:** a `block_xxx/` folder with arena + eye videos, `oe_files/` (or
+`parsed_events.csv`), and DeepLabCut CSVs in each eye folder (`eye_videos/LE/...`,
+`eye_videos/RE/...`). See [Required Data Structure](#required-data-structure) below.
+
+| Step | Tab | Action | You get |
+|------|-----|--------|---------|
+| 1 | **Sync** | Prepare data → parse OE events → extract brightness → build arena grid → simple sync → (optional Bokeh shift plot) apply shifts → build final sync → verify → export | `final_sync_df.csv` |
+| 2 | **Sync** | Read DLC + fit ellipses → jitter report → correct jitter & LED blinks → preview/remove outliers → finalize eye data | `left_eye_data.csv`, `right_eye_data.csv` |
+| 3 | **Verify** | Review ellipses on both videos, click Kerr refs, **Save & export (both eyes)** | `self_kerr_refs.csv`, corrected eye CSVs |
+| 4 | **Kerr** | Set `name_tag` (e.g. `raw_verified`) → Calculate → Export merged | `left/right_kerr_angle_<tag>.csv`, `left/right_eye_data_<tag>.csv` |
+| 5 | **Behavior** *(optional)* | Requires `lizMov.mat` from MATLAB `getLizMovement` | `block_<NNN>_behavior_state.csv` |
+| 6 | **Sync-free** *(optional alternate path)* | Run ellipses → verify → **Finalize** | Per eye: `*_eye_data.csv`, `*_kerr_refs.csv`, `*_meta.json`; optional `analysis/*_timeline.csv` |
+
+After step 4 you typically have everything needed for **Block Annotator** and **Event Explorer**
+(`final_sync_df.csv` + Kerr-annotated eye data). Behavior adds movement state segments.
+Sync-free is an alternate ellipse/Kerr path tied to raw eye videos.
+
+**Reference sample blocks:**
+
+- Sync / verify / Kerr: `PV_106 / 2025_09_04 / block_015`
+- Behavior (`lizMov.mat`): `PV_126 / 2024_07_18 / block_006`
+
+### Tests
+
+```powershell
+$env:QT_QPA_PLATFORM = "offscreen"
+pytest tests/test_preprocessing_gui_*.py -q
+python scripts/validate_preprocessing_gui_load.py `
+  --experiment-path D:\sample_data_for_eye_repo --animal PV_106 --block 015
+```
+
 ## Project Structure
 
 ```
 src/eye_tracking_system_tools/
+├── annotation/          # Block Annotator + Event Explorer GUIs
 ├── preprocessing/       # Data synchronization and preprocessing
 │   ├── block_synchronization.ipynb
 │   ├── data_verification.ipynb

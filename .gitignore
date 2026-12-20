@@ -12,3 +12,39 @@ __pycache__/
 # OS junk
 .DS_Store
 Thumbs.db
+
+# Preprocessing GUI Phase 0 notebook re-run sandbox (hardlinked / copied
+# sample block, do not commit).
+/_phase0_sample_copy/
+
+# Local GUI / annotator scratch outputs (do not commit).
+/_annotator_out/
+/_out/
+
+# Machine-local Preprocessing GUI session prefs (defaults live under configs/).
+/configs/preproc_gui_config.yaml
+
+# Machine-local conda export snapshots (use environment_win.yml / environment_linux.yml).
+/eye_annotator.yml
+
+# Editable-install metadata
+*.egg-info/
+
+# Phase-1 local figure validation outputs / matplotlib cache
+/outputs/
+# Large inputs and caches of the eye simulation, wherever its folder sits
+**/Lizard_MRI/
+**/eye_simulation/annotations/*.blend
+**/eye_simulation/annotations/*.blend1
+**/eye_simulation/cache/
+# Heavy local simulation exports (videos, frames, scenario dumps) — Zenodo later.
+/eye_simulation_concise/
+/.venv_pkgs/
+**/frames_mesh/
+**/frames_pupil_only/
+**/frames/
+*.blend1
+/.mplconfig/
+/.matplotlib/
+/.pytest_cache/
+/.cursor/

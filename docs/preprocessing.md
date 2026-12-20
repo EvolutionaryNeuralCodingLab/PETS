@@ -40,7 +40,7 @@ After Kerr you typically have what Block Annotator and Event Explorer need (`fin
 
 ### Conicoid and the Kerr check
 
-Conicoid (Swirski's pupil-on-sphere fit) is the gaze analysis to trust. Kerr stays in the pipeline as a sanity check and is not overwritten. Run both with the same `name_tag`, then press **Compare with Kerr** in the Conicoid tab (the batch run does this automatically when Kerr outputs exist).
+Kerr is the default gaze method. Conicoid (Swirski's pupil-on-sphere fit) is experimental: it is accurate on simulated eyes but not yet validated on real recordings. It never overwrites Kerr's output. Run both with the same `name_tag`, then press **Compare with Kerr** in the Conicoid tab (the batch run does this automatically when Kerr outputs exist).
 
 - **Gaze result** is the unit normal `c_nx/c_ny/c_nz`. `c_phi/c_theta` are the same direction in Kerr's nested chart, kept for old consumers.
 - **Disagreement** is the 3D angle between the conicoid normal and the normal implied by Kerr's `(phi, theta)`. Pairs are never subtracted. The summary lists the median, 90th percentile, and the fraction of frames that stayed finite for each method, per eye.

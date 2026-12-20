@@ -33,10 +33,9 @@ On a physical-eye simulation with known ground-truth gaze:
 - The MRI eye has no eyelids, and its rim never covers the pupil within ±60°;
   occlusion in real recordings (lids) is not modelled here.
 
-That gap is large enough that **Swirski is the route we trust** for
-quantitative gaze; Kerr remains useful as a sanity check and for tools that
-still consume `k_phi` / `k_theta`. This package makes that comparison
-reproducible with **tweakable camera and eye knobs**.
+**This is simulation only.** Swirski / conicoid is experimental in PETS: on real
+recordings it has not been validated yet, and Kerr (`k_phi` / `k_theta`) is the
+default gaze method. This package makes the comparison reproducible with **tweakable camera and eye knobs**.
 
 Reference plate from the Pogona MRI-based study (both eyes; rows: exact
 ellipses for Swirski and Kerr, Swirski on pupil-only renders, Swirski and Kerr
@@ -92,8 +91,8 @@ for smoke tests; 1° grids are slow.
 ### MRI-mesh renders (occlusion by the real eye)
 
 With the decimated MRI meshes available locally (not in git; default
-`development/conicoid/eye_simulation/cache/<side>_eye_decimated.obj`), the full eye can
-be rendered around the pupil, so the eye's own anatomy can hide part of it.
+`physical_eye_simulation/local/cache/<side>_eye_decimated.obj`, or the folder in
+`PETS_EYE_LOCAL_DIR`), the full eye can be rendered around the pupil, so the eye's own anatomy can hide part of it.
 One command runs the whole example (both eyes, one pivot, one camera
 distance), and writes a README with the run's numbers next to its outputs:
 
@@ -154,6 +153,7 @@ physical_eye_simulation/
   geometry/eye_geometry_{left,right}.json
   examples/kerr_vs_swirski_pogona.{png,pdf}
   camera_model.py
+  local_paths.py                  # where the local meshes and .blend files are
   mesh_frames.py                  # OBJ (Y-up) → Blender (Z-up) convention
   analytic_projection.py
   evaluate.py

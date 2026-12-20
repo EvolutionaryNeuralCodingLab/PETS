@@ -7,10 +7,8 @@ rescale to a 12 mm human eyeball. Gaze direction is invariant to that
 scale; lizard geometry uses an ~8 mm eye diameter at ~13 mm camera
 distance (see the synthetic validation table).
 
-Image-based per-frame refine lives in ``refine.py``. Dierkes 2019 3D
-line-intersection of eyeball centre is available via
-``sphere_method="dierkes_3d"``. Refraction maps are optional (see
-``refraction.py``).
+Dierkes 2019 3D line-intersection of eyeball centre is available via
+``sphere_method="dierkes_3d"`` (provisional).
 """
 
 from __future__ import annotations

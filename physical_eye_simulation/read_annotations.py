@@ -3,12 +3,12 @@
 Run with Blender headless::
 
     /Applications/Blender.app/Contents/MacOS/Blender -b \\
-      development/conicoid/eye_simulation/annotations/pogona_eye_annotations.blend \\
-      --python development/conicoid/eye_simulation/read_annotations.py
+      physical_eye_simulation/local/annotations/pogona_eye_annotations.blend \\
+      --python physical_eye_simulation/read_annotations.py
 
 Or, after the user returns a edited copy::
 
-    ... -b /path/to/returned.blend --python development/conicoid/eye_simulation/read_annotations.py
+    ... -b /path/to/returned.blend --python physical_eye_simulation/read_annotations.py
 """
 
 from __future__ import annotations
@@ -23,8 +23,12 @@ from mathutils import Vector
 
 PACKAGE = Path(__file__).resolve().parent
 REPO = PACKAGE.parent
+if str(REPO) not in sys.path:
+    sys.path.insert(0, str(REPO))
+from physical_eye_simulation.local_paths import MESH_CACHE  # noqa: E402
+
 OUT_DIR = PACKAGE / "geometry"
-CACHE = REPO / "outputs" / "physical_eye_simulation_runs" / "cache"
+CACHE = MESH_CACHE
 
 
 def _loc(name: str) -> list[float]:

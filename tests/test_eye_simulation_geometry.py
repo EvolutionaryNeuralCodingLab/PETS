@@ -12,11 +12,11 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from physical_eye_simulation.local_paths import MESH_CACHE as CACHE
 from physical_eye_simulation.mesh_frames import obj_yup_to_blender_zup
 
 REPO = Path(__file__).resolve().parents[1]
 GEOM = REPO / "physical_eye_simulation" / "geometry"
-CACHE = REPO / "development" / "conicoid" / "eye_simulation" / "cache"
 SIDES = ("right", "left")
 
 

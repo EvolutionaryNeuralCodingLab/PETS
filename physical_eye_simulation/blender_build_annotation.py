@@ -23,11 +23,12 @@ from mathutils import Matrix, Vector
 REPO = Path(__file__).resolve().parents[1]
 if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
+from physical_eye_simulation.local_paths import ANNOTATIONS_DIR, MESH_CACHE  # noqa: E402
 from physical_eye_simulation.mesh_frames import obj_yup_to_blender_zup  # noqa: E402
 
-CACHE = REPO / "development" / "conicoid" / "eye_simulation" / "cache"
-OUT = REPO / "development" / "conicoid" / "eye_simulation" / "annotations" / "pogona_eye_annotations.blend"
-README = REPO / "development" / "conicoid" / "eye_simulation" / "annotations" / "README.md"
+CACHE = MESH_CACHE
+OUT = ANNOTATIONS_DIR / "pogona_eye_annotations.blend"
+README = ANNOTATIONS_DIR / "README.md"
 
 
 def _guesses_in_blender_frame(guesses: dict) -> dict:

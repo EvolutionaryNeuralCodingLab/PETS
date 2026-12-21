@@ -14,7 +14,7 @@ from eye_tracking_system_tools.annotation.event_explorer.catalog import (
     discover_annotation_files,
     load_events_from_file,
 )
-from eye_tracking_system_tools.annotation.event_explorer.eye_csv_resolver import (
+from eye_tracking_system_tools.annotation.shared.eye_csv_resolver import (
     detect_pupil_column,
     glob_eye_candidates,
     pick_newest_csv,

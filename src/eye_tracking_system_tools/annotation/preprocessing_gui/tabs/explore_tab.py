@@ -6,7 +6,7 @@ from pathlib import Path
 
 from PyQt6 import QtCore, QtGui, QtWidgets
 
-from eye_tracking_system_tools.annotation.block_annotator.block_loader import (
+from eye_tracking_system_tools.annotation.shared.block_loader import (
     discover_block_videos,
 )
 from eye_tracking_system_tools.annotation.preprocessing_gui.analysis_artifacts import (
@@ -32,10 +32,10 @@ from eye_tracking_system_tools.annotation.preprocessing_gui.explore_video_cache 
 from eye_tracking_system_tools.annotation.preprocessing_gui.explore_video_cache_dialog import (
     ExploreVideoCacheDialog,
 )
-from eye_tracking_system_tools.annotation.preprocessing_gui.explore_video_panel import (
+from eye_tracking_system_tools.annotation.shared.explore_video_panel import (
     ExploreVideoPanel,
 )
-from eye_tracking_system_tools.annotation.preprocessing_gui.explore_video_window import (
+from eye_tracking_system_tools.annotation.shared.explore_video_window import (
     ExploreVideoWindow,
     VideoLoadWorker,
 )
@@ -253,10 +253,10 @@ class ExploreTab(BaseTab):
 
         def load_fn():
             # load_block_session is the heavy part; bind on UI thread afterward
-            from eye_tracking_system_tools.annotation.block_annotator.block_loader import (
+            from eye_tracking_system_tools.annotation.shared.block_loader import (
                 load_block_session,
             )
-            from eye_tracking_system_tools.annotation.block_annotator.models import (
+            from eye_tracking_system_tools.annotation.shared.models import (
                 AnnotatorConfig,
             )
 

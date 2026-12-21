@@ -13,7 +13,7 @@ import h5py
 import numpy as np
 import pandas as pd
 
-from eye_tracking_system_tools.annotation.block_annotator.oe_streams import (
+from eye_tracking_system_tools.annotation.shared.oe_streams import (
     list_oe_streams,
 )
 from eye_tracking_system_tools.preprocessing.accel_calibration import (

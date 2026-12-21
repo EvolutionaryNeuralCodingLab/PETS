@@ -6,7 +6,7 @@ from pathlib import Path
 
 import yaml
 
-from eye_tracking_system_tools.annotation.block_annotator.models import AnnotatorConfig
+from eye_tracking_system_tools.annotation.shared.models import AnnotatorConfig
 
 DEFAULT_CONFIG_NAME = "annotator_config.yaml"
 

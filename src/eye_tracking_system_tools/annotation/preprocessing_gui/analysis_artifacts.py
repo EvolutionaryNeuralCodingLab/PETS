@@ -20,7 +20,7 @@ from eye_tracking_system_tools.annotation.preprocessing_gui.models import (
     BlockHandle,
     GuiState,
 )
-from eye_tracking_system_tools.annotation.preprocessing_gui.qt_roi_picker import (
+from eye_tracking_system_tools.annotation.shared.qt_roi_picker import (
     load_eye_brightness_lists,
 )
 from eye_tracking_system_tools.preprocessing.block_sync_core import (

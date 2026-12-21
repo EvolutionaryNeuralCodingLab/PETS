@@ -7,7 +7,7 @@ from typing import Literal
 
 import pandas as pd
 
-from eye_tracking_system_tools.annotation.event_explorer.eye_csv_resolver import resolve_eye_csv
+from eye_tracking_system_tools.annotation.shared.eye_csv_resolver import resolve_eye_csv
 from eye_tracking_system_tools.preprocessing.block_sync_core import (
     drop_pandas_index_artifact_columns,
     load_eye_tracking_df_csv,

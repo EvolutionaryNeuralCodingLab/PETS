@@ -5,8 +5,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from eye_tracking_system_tools.annotation.block_annotator.models import AnnotationEvent
-from eye_tracking_system_tools.annotation.block_annotator.persistence import SCHEMA_VERSION
+from eye_tracking_system_tools.annotation.shared.models import AnnotationEvent
+from eye_tracking_system_tools.annotation.shared.persistence import SCHEMA_VERSION
 
 from eye_tracking_system_tools.annotation.event_explorer.models import EventRecord
 

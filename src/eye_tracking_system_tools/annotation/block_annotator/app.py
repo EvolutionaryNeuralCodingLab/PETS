@@ -13,7 +13,7 @@ from PyQt6 import QtCore, QtGui, QtWidgets
 from eye_tracking_system_tools.annotation.block_annotator.annotation_panel import (
     AnnotationPanel,
 )
-from eye_tracking_system_tools.annotation.block_annotator.block_loader import (
+from eye_tracking_system_tools.annotation.shared.block_loader import (
     find_blocks_with_sync,
     infer_metadata,
     load_block_session,
@@ -24,15 +24,15 @@ from eye_tracking_system_tools.annotation.block_annotator.config_io import (
     load_config,
     save_config,
 )
-from eye_tracking_system_tools.annotation.block_annotator.models import (
+from eye_tracking_system_tools.annotation.shared.models import (
     BlockSession,
     first_timeline_index_with_frame,
 )
-from eye_tracking_system_tools.annotation.block_annotator.persistence import (
+from eye_tracking_system_tools.annotation.shared.persistence import (
     load_annotations,
     save_annotations,
 )
-from eye_tracking_system_tools.annotation.block_annotator.playback_controller import (
+from eye_tracking_system_tools.annotation.shared.playback_controller import (
     PlaybackController,
 )
 from eye_tracking_system_tools.annotation.block_annotator.position_qc_review import (
@@ -44,7 +44,7 @@ from eye_tracking_system_tools.annotation.block_annotator.position_qc_review imp
     timeline_index_for_frame,
 )
 from eye_tracking_system_tools.annotation.block_annotator.trace_widget import TraceWidget
-from eye_tracking_system_tools.annotation.block_annotator.video_widget import VideoPanel
+from eye_tracking_system_tools.annotation.shared.video_widget import VideoPanel
 
 
 def _ellipse_frame_col(df, preferred: str) -> str:

@@ -8,16 +8,16 @@ import numpy as np
 import pandas as pd
 from PyQt6 import QtCore, QtGui, QtWidgets
 
-from eye_tracking_system_tools.annotation.block_annotator.models import (
+from eye_tracking_system_tools.annotation.shared.models import (
     AnnotatorConfig,
     BlockSession,
     first_timeline_index_with_frame,
 )
-from eye_tracking_system_tools.annotation.block_annotator.playback_controller import (
+from eye_tracking_system_tools.annotation.shared.playback_controller import (
     PlaybackController,
 )
-from eye_tracking_system_tools.annotation.block_annotator.video_widget import VideoPanel
-from eye_tracking_system_tools.annotation.block_annotator.block_loader import (
+from eye_tracking_system_tools.annotation.shared.video_widget import VideoPanel
+from eye_tracking_system_tools.annotation.shared.block_loader import (
     load_block_session,
 )
 

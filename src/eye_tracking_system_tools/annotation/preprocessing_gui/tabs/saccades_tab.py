@@ -36,10 +36,10 @@ from eye_tracking_system_tools.analysis.saccade_export import (
 from eye_tracking_system_tools.annotation.preprocessing_gui.analysis_artifacts import (
     SACCADES_ARTIFACT_PROFILE,
 )
-from eye_tracking_system_tools.annotation.preprocessing_gui.explore_video_panel import (
+from eye_tracking_system_tools.annotation.shared.explore_video_panel import (
     ExploreVideoPanel,
 )
-from eye_tracking_system_tools.annotation.preprocessing_gui.explore_video_window import (
+from eye_tracking_system_tools.annotation.shared.explore_video_window import (
     ExploreVideoWindow,
     VideoLoadWorker,
 )
@@ -978,10 +978,10 @@ class SaccadesTab(BaseTab):
         QtWidgets.QApplication.processEvents()
 
         def load_fn():
-            from eye_tracking_system_tools.annotation.block_annotator.block_loader import (
+            from eye_tracking_system_tools.annotation.shared.block_loader import (
                 load_block_session,
             )
-            from eye_tracking_system_tools.annotation.block_annotator.models import (
+            from eye_tracking_system_tools.annotation.shared.models import (
                 AnnotatorConfig,
             )
 

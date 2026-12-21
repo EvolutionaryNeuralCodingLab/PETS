@@ -20,7 +20,7 @@ from pathlib import Path
 
 from PyQt6 import QtWidgets
 
-from eye_tracking_system_tools.annotation.preprocessing_gui.qt_roi_picker import (
+from eye_tracking_system_tools.annotation.shared.qt_roi_picker import (
     _JITTER_ROI_INSTRUCTION,
     QtRoiPickerDialog,
     load_first_video_frame_bgr,

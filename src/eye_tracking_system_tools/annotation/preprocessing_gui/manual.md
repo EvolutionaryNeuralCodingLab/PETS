@@ -10,6 +10,12 @@ The Preprocessing GUI turns one recorded block into synchronized, annotated eye 
 
 ```
 conda activate eye_repo_mac      (or eye_repo_win / eye_repo_linux)
+pets
+```
+
+`pets` opens the front door: choose the block folder there and press **Preprocess**. To open this GUI directly instead:
+
+```
 python -m eye_tracking_system_tools.annotation.preprocessing_gui
 ```
 

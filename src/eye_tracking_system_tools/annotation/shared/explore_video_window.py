@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from PyQt6 import QtCore, QtGui, QtWidgets
 
-from eye_tracking_system_tools.annotation.preprocessing_gui.explore_video_panel import (
+from eye_tracking_system_tools.annotation.shared.explore_video_panel import (
     ExploreVideoPanel,
 )
 

@@ -7,12 +7,12 @@ from typing import Callable
 
 import pandas as pd
 
-from eye_tracking_system_tools.annotation.block_annotator.block_loader import (
+from eye_tracking_system_tools.annotation.shared.block_loader import (
     infer_metadata,
     load_block_session,
 )
-from eye_tracking_system_tools.annotation.block_annotator.models import AnnotatorConfig
-from eye_tracking_system_tools.annotation.event_explorer.eye_csv_resolver import (
+from eye_tracking_system_tools.annotation.shared.models import AnnotatorConfig
+from eye_tracking_system_tools.annotation.shared.eye_csv_resolver import (
     build_column_map,
     load_eye_dataframe,
     resolve_eye_csv,
@@ -194,7 +194,7 @@ class BlockDataManager:
         col_map = build_column_map(le_df, re_df, self._column_overrides)
         le_degrees_df = None
         re_degrees_df = None
-        from eye_tracking_system_tools.annotation.event_explorer.eye_csv_resolver import (
+        from eye_tracking_system_tools.annotation.shared.eye_csv_resolver import (
             detect_degrees_column,
         )
 
@@ -235,7 +235,7 @@ class BlockDataManager:
                 except OSError:
                     pass
         if session.oe_rec is not None:
-            from eye_tracking_system_tools.annotation.block_annotator.oe_streams import (
+            from eye_tracking_system_tools.annotation.shared.oe_streams import (
                 list_oe_streams,
             )
 

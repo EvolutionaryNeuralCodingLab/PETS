@@ -3,11 +3,20 @@
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 from pathlib import Path
 
 import pandas as pd
 
-from eye_tracking_system_tools.annotation.event_explorer.models import ColumnMap
+
+@dataclass
+class ColumnMap:
+    """Which eye-data columns hold pupil size and the left/right angles."""
+
+    pupil: str | None = None
+    l_degrees: str | None = None
+    r_degrees: str | None = None
+
 
 _LEFT_GLOB = "left_eye_data*.csv"
 _RIGHT_GLOB = "right_eye_data*.csv"

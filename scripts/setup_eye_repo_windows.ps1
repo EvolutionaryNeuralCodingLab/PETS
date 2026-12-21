@@ -42,5 +42,6 @@ print('OK:', cv2.__version__, QtCore.QT_VERSION_STR)
 Write-Host ""
 Write-Host "Launch examples:"
 Write-Host "  conda activate eye_repo_win"
+Write-Host "  pets                 (the front door: Preprocess, Annotate, Explore)"
 Write-Host "  python -m eye_tracking_system_tools.annotation.block_annotator"
 Write-Host "  python -m eye_tracking_system_tools.annotation.preprocessing_gui"

@@ -6,7 +6,7 @@ import json
 from datetime import datetime, timezone
 from pathlib import Path
 
-from eye_tracking_system_tools.annotation.block_annotator.models import (
+from eye_tracking_system_tools.annotation.shared.models import (
     AnnotatorConfig,
     AnnotationEvent,
     BlockSession,

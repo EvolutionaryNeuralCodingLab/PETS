@@ -125,7 +125,7 @@ def test_timeline_index_for_frame():
 
 
 def test_extra_overlays_draw_both_ellipses():
-    from eye_tracking_system_tools.annotation.block_annotator import video_widget as vw
+    from eye_tracking_system_tools.annotation.shared import video_widget as vw
     from eye_tracking_system_tools.annotation.block_annotator.position_qc_review import (
         CORR_COLOR, ORIG_COLOR, overlay_tables)
     corr = qc.bridge_segments(_events(), _params(), pad=3)
@@ -189,7 +189,7 @@ def test_read_keypoints_all_parts(tmp_path):
 
 
 def test_likelihood_colours_and_filled_vs_ring(tmp_path):
-    from eye_tracking_system_tools.annotation.block_annotator import video_widget as vw
+    from eye_tracking_system_tools.annotation.shared import video_widget as vw
     assert vw.likelihood_rgb(0.0) == vw.LOW_LIKELIHOOD_RGB
     assert vw.likelihood_rgb(1.0) == vw.HIGH_LIKELIHOOD_RGB
     assert vw.likelihood_rgb(float("nan")) == vw.LOW_LIKELIHOOD_RGB
@@ -230,7 +230,7 @@ def test_original_ellipse_on_every_frame_when_run_saved_fit(tmp_path):
 
 def test_ellipse_without_phi_is_drawn():
     """The pipeline leaves phi NaN for near-circles; the ellipse must still be drawn."""
-    from eye_tracking_system_tools.annotation.block_annotator import video_widget as vw
+    from eye_tracking_system_tools.annotation.shared import video_widget as vw
     df = pd.DataFrame({"eye_frame": [3], "center_x": [40.0], "center_y": [40.0], "width": [15.0],
                        "height": [15.0], "phi": [np.nan]})
     out = vw.draw_ellipse_overlay(np.zeros((80, 80, 3), np.uint8), df, "eye_frame", 3)

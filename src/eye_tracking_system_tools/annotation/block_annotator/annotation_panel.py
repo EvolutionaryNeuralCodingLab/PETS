@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from PyQt6 import QtCore, QtWidgets
 
-from eye_tracking_system_tools.annotation.block_annotator.models import (
+from eye_tracking_system_tools.annotation.shared.models import (
     AnnotatorConfig,
     AnnotationEvent,
     BlockSession,

@@ -8,7 +8,7 @@ from typing import Iterable
 
 import pandas as pd
 
-from eye_tracking_system_tools.analysis.saccade_viewer.models import (
+from eye_tracking_system_tools.analysis.saccade_verification.models import (
     PairingTag,
     VerificationEvent,
     VerificationStatus,

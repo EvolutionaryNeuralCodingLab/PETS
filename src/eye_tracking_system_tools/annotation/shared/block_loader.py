@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from eye_tracking_system_tools.annotation.block_annotator.models import (
+from eye_tracking_system_tools.annotation.shared.models import (
     AnnotatorConfig,
     BlockSession,
     compute_ms_axis,

@@ -10,7 +10,7 @@ import numpy as np
 import pandas as pd
 from PyQt6 import QtCore, QtGui, QtWidgets
 
-from eye_tracking_system_tools.annotation.block_annotator.video_widget import (
+from eye_tracking_system_tools.annotation.shared.video_widget import (
     VideoReader,
     draw_ellipse_overlay,
     numpy_rgb_to_qpixmap,

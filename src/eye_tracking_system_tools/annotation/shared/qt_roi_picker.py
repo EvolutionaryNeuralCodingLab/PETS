@@ -8,7 +8,7 @@ import cv2
 import numpy as np
 from PyQt6 import QtCore, QtGui, QtWidgets
 
-from eye_tracking_system_tools.annotation.block_annotator.video_widget import (
+from eye_tracking_system_tools.annotation.shared.video_widget import (
     numpy_rgb_to_qpixmap,
 )
 
@@ -385,7 +385,7 @@ class EyeBrightnessPreviewDialog(QtWidgets.QDialog):
             )
         )
 
-        from eye_tracking_system_tools.annotation.preprocessing_gui.pyqtgraph_helpers import (
+        from eye_tracking_system_tools.annotation.shared.pyqtgraph_helpers import (
             EyeBrightnessPreviewPlot,
         )
 

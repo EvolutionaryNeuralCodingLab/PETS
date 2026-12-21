@@ -30,14 +30,14 @@ from eye_tracking_system_tools.annotation.preprocessing_gui.ttl_mapping import (
     load_ttl_sidecar,
     oe_events_have_led_driver,
 )
-from eye_tracking_system_tools.annotation.preprocessing_gui.qt_roi_picker import (
+from eye_tracking_system_tools.annotation.shared.qt_roi_picker import (
     extract_brightness_with_roi_fallback,
     jitter_report_needs_computation,
     pick_jitter_rois_for_block,
     show_eye_brightness_preview,
 )
 from eye_tracking_system_tools.annotation.preprocessing_gui.models import BlockHandle
-from eye_tracking_system_tools.annotation.preprocessing_gui.pyqtgraph_helpers import (
+from eye_tracking_system_tools.annotation.shared.pyqtgraph_helpers import (
     FinalSyncSanityPlot,
     JitterDriftPlot,
 )

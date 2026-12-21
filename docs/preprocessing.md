@@ -7,7 +7,7 @@ conda activate eye_repo_mac   # or eye_repo_win / eye_repo_linux
 python -m eye_tracking_system_tools.annotation.preprocessing_gui
 ```
 
-Add `--dialog` to pick experiment, animal, and blocks interactively. To open one block without that dialog, pass the folder that contains the animal folder, the animal, and the block:
+Or run `pets` (the front door), choose the block folder and press **Preprocess**. Add `--dialog` to pick experiment, animal, and blocks interactively. To open one block without that dialog, pass the folder that contains the animal folder, the animal, and the block:
 
 ```bash
 python -m eye_tracking_system_tools.annotation.preprocessing_gui \

@@ -192,8 +192,7 @@ REGISTRY_HEADER = """# Jitter mount comparison registry.
 #                      + figures/jitter_modular.pdf / jitter_rigid.pdf (gray)
 #   mouse | turtle   -> figures/jitter_mouse.pdf / jitter_turtle.pdf (gray)
 #
-# Edit by hand, or populate with the notebook browser:
-#   development/notebooks/jitter_mount_pipeline.ipynb
+# Edit by hand, or populate with the block browser (JitterBlockBrowser).
 """
 
 
@@ -230,7 +229,7 @@ def load_jitter_registry(path: Path | str) -> list[JitterBlockSpec]:
     if not specs:
         raise ValueError(
             f"{path}: no blocks listed. Fill mount_type + block_path entries "
-            "before epoch picking (see development/notebooks/jitter_mount_pipeline.ipynb)."
+            "before epoch picking."
         )
     return specs
 

@@ -11,8 +11,7 @@ import yaml
 
 PAPER_REGISTRY_HEADER = """\
 # Paper / flexible-figures block registry (animals → analyzed block paths).
-# Produced by development/notebooks/flexible_paper_figures_tool.ipynb (section 0.5)
-# or edited by hand. Each path must contain an analysis/ folder with eye CSVs.
+# Written by the paper-figures notebook (on the working branch) or edited by hand. Each path must contain an analysis/ folder with eye CSVs.
 #
 """
 

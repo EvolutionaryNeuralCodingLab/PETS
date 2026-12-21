@@ -15,8 +15,16 @@ from eye_tracking_system_tools.annotation.block_annotator.video_widget import (
     numpy_rgb_to_qpixmap,
 )
 from eye_tracking_system_tools.annotation.preprocessing_gui.analysis_artifacts import (
+    ArtifactSpec,
     LoadReport,
-    refine_artifact_profile,
+    TabArtifactProfile,
+    _load_le_df,
+    _load_left_eye_data,
+    _load_re_df,
+)
+from eye_tracking_system_tools.annotation.preprocessing_gui.config_io import PreprocConfig
+from eye_tracking_system_tools.preprocessing.data_verification_utils import (
+    load_eye_data as load_eye_data_verify,
 )
 from eye_tracking_system_tools.annotation.preprocessing_gui.ellipse_verifier import (
     FramePickerView,
@@ -1009,3 +1017,77 @@ class RefineTab(BaseTab):
         else:
             QtWidgets.QMessageBox.warning(self, "Apply jitter", body)
         self._refresh_artifact_ui()
+
+
+# Moved here from analysis_artifacts.py so main's GUI never refers to this tab.
+def refine_artifact_profile(name_tag: str) -> TabArtifactProfile:
+    tag = name_tag or "refined"
+
+    def _refined_paths(block: BlockHandle, _config: PreprocConfig) -> list[Path]:
+        ap = block.analysis_path
+        return [
+            ap / f"left_eye_data_refined_{tag}.csv",
+            ap / f"right_eye_data_refined_{tag}.csv",
+        ]
+
+    def _rotation_fixed_paths(block: BlockHandle, _config: PreprocConfig) -> list[Path]:
+        from eye_tracking_system_tools.preprocessing.conicoid.refined_io import (
+            resolve_rotation_fixed_eye_csv,
+            rotation_fixed_eye_csv_path,
+        )
+
+        ap = block.analysis_path
+        left = resolve_rotation_fixed_eye_csv(ap, "left")
+        right = resolve_rotation_fixed_eye_csv(ap, "right")
+        return [
+            left or rotation_fixed_eye_csv_path(ap, "left"),
+            right or rotation_fixed_eye_csv_path(ap, "right"),
+        ]
+
+    return TabArtifactProfile(
+        tab_id="refine",
+        artifacts=(
+            ArtifactSpec(
+                "le_df",
+                "le_df.csv",
+                lambda b, c: [b.analysis_path / "le_df.csv"],
+                _load_le_df,
+            ),
+            ArtifactSpec(
+                "re_df",
+                "re_df.csv",
+                lambda b, c: [b.analysis_path / "re_df.csv"],
+                _load_re_df,
+            ),
+            ArtifactSpec(
+                "left_eye_data",
+                "left_eye_data.csv",
+                lambda b, c: [b.analysis_path / "left_eye_data.csv"],
+                _load_left_eye_data,
+            ),
+            ArtifactSpec(
+                "right_eye_data",
+                "right_eye_data.csv",
+                lambda b, c: [b.analysis_path / "right_eye_data.csv"],
+                lambda s, bs, b, st, c: load_eye_data_verify(bs),
+            ),
+            ArtifactSpec(
+                "refined_ellipses",
+                f"refined ellipses ({tag})",
+                _refined_paths,
+                lambda s, bs, b, st, c: None,
+            ),
+            ArtifactSpec(
+                "rotation_params",
+                "rotation_correction_params.yaml",
+                lambda b, c: [b.analysis_path / "rotation_correction_params.yaml"],
+                lambda s, bs, b, st, c: None,
+            ),
+            ArtifactSpec(
+                "rotation_fixed",
+                "ellipse rotation-corrected",
+                _rotation_fixed_paths,
+                lambda s, bs, b, st, c: None,
+            ),
+        ),
+    )

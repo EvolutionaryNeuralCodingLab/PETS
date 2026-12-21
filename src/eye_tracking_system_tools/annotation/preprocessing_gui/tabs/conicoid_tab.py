@@ -8,8 +8,10 @@ import pandas as pd
 from PyQt6 import QtCore, QtWidgets
 
 from eye_tracking_system_tools.annotation.preprocessing_gui.analysis_artifacts import (
-    conicoid_artifact_profile,
+    ArtifactSpec,
+    TabArtifactProfile,
 )
+from eye_tracking_system_tools.annotation.preprocessing_gui.config_io import PreprocConfig
 from eye_tracking_system_tools.annotation.preprocessing_gui.batch_runner import (
     SequentialBatchWorker,
 )
@@ -593,3 +595,76 @@ class ConicoidTab(BaseTab):
             self._preview_layout.addWidget(self._preview)
         except Exception:
             return
+
+
+# Moved here from analysis_artifacts.py so main's GUI never refers to this tab.
+def conicoid_artifact_profile(name_tag: str) -> TabArtifactProfile:
+    tag = name_tag or "raw_verified"
+
+    def _angle_paths(block: BlockHandle, _config: PreprocConfig) -> list[Path]:
+        ap = block.analysis_path
+        return [
+            ap / f"left_conicoid_angle_{tag}.csv",
+            ap / f"right_conicoid_angle_{tag}.csv",
+        ]
+
+    def _load_conicoid_angles(session, bs, block, state, config) -> None:
+        load_eye_data(bs)
+        left_angle = block.analysis_path / f"left_conicoid_angle_{tag}.csv"
+        right_angle = block.analysis_path / f"right_conicoid_angle_{tag}.csv"
+        if left_angle.is_file():
+            left_angles = pd.read_csv(left_angle)
+            from eye_tracking_system_tools.preprocessing.calculate_conicoid_angles import (
+                append_conicoid_angle_data,
+            )
+
+            bs.left_eye_data = append_conicoid_angle_data(bs.left_eye_data, left_angles)
+        if right_angle.is_file():
+            right_angles = pd.read_csv(right_angle)
+            from eye_tracking_system_tools.preprocessing.calculate_conicoid_angles import (
+                append_conicoid_angle_data,
+            )
+
+            bs.right_eye_data = append_conicoid_angle_data(
+                bs.right_eye_data, right_angles
+            )
+
+    return TabArtifactProfile(
+        tab_id="conicoid",
+        artifacts=(
+            ArtifactSpec(
+                "left_eye_data",
+                "left_eye_data.csv",
+                lambda b, c: [b.analysis_path / "left_eye_data.csv"],
+                lambda s, bs, b, st, c: load_eye_data(bs),
+            ),
+            ArtifactSpec(
+                "right_eye_data",
+                "right_eye_data.csv",
+                lambda b, c: [b.analysis_path / "right_eye_data.csv"],
+                lambda s, bs, b, st, c: None,
+            ),
+            ArtifactSpec(
+                "conicoid_angles",
+                f"Conicoid angles ({tag})",
+                _angle_paths,
+                _load_conicoid_angles,
+            ),
+            ArtifactSpec(
+                "conicoid_fit_meta",
+                f"conicoid_fit_meta_{tag}.json",
+                lambda b, c: [b.analysis_path / f"conicoid_fit_meta_{tag}.json"],
+                lambda s, bs, b, st, c: None,
+            ),
+            ArtifactSpec(
+                "conicoid_vs_kerr",
+                f"Conicoid vs Kerr comparison ({tag})",
+                lambda b, c: [
+                    b.analysis_path / f"conicoid_vs_kerr_{tag}.csv",
+                    b.analysis_path / f"conicoid_vs_kerr_summary_{tag}.csv",
+                    b.analysis_path / f"conicoid_vs_kerr_{tag}.png",
+                ],
+                lambda s, bs, b, st, c: None,
+            ),
+        ),
+    )

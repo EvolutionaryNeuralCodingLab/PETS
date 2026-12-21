@@ -41,33 +41,15 @@ from eye_tracking_system_tools.annotation.preprocessing_gui.models import (
     GuiState,
     StageStatus,
 )
+from eye_tracking_system_tools.annotation.preprocessing_gui.help_dialog import HelpDialog
 from eye_tracking_system_tools.annotation.preprocessing_gui.status_bus import StatusBus
 from eye_tracking_system_tools.annotation.preprocessing_gui.tabs import (
-    BehaviorTab,
-    CalibrationTab,
-    ConicoidTab,
-    ExploreTab,
-    KerrTab,
-    RefineTab,
-    SaccadesTab,
-    SyncFreeTab,
-    SyncTab,
-    VerifyTab,
+    experimental_tab_specs,
+    tab_classes,
 )
 
 
-_TAB_CLASSES = (
-    SyncTab,
-    VerifyTab,
-    RefineTab,
-    ConicoidTab,
-    KerrTab,
-    CalibrationTab,
-    ExploreTab,
-    SaccadesTab,
-    BehaviorTab,
-    SyncFreeTab,
-)
+_TAB_CLASSES = tab_classes()
 
 
 _STATUS_DOTS = {
@@ -239,6 +221,7 @@ class PreprocessingGuiWindow(QtWidgets.QMainWindow):
         self._config_path = config_path
         self._status_bus = StatusBus(self)
         self._tabs: dict[str, QtWidgets.QWidget] = {}
+        self._help_dialog: HelpDialog | None = None
 
         self._build_ui()
         self._wire_signals()
@@ -284,7 +267,8 @@ class PreprocessingGuiWindow(QtWidgets.QMainWindow):
         file_menu.addAction("Exit", self.close)
 
         help_menu = self.menuBar().addMenu("Help")
-        help_menu.addAction("User guide...", self._show_help_guide)
+        manual_action = help_menu.addAction("Manual…", self._show_help_guide)
+        manual_action.setShortcut(QtGui.QKeySequence.StandardKey.HelpContents)
         help_menu.addAction("About...", self._show_about)
 
         self._show_output_status("Ready")
@@ -512,85 +496,21 @@ class PreprocessingGuiWindow(QtWidgets.QMainWindow):
             self,
             "About",
             "PETS Preprocessing GUI\n\n"
-            "Sync, verify, refine, conicoid and Kerr angles, calibration, saccades,\n"
-            "behavior, and exploration in one PyQt6 window.\n"
-            "Open Ephys / LFP averaging tools are not part of this preprocessing GUI.\n\n"
+            f"Tabs: {', '.join(cls.tab_label for cls in _TAB_CLASSES)}.\n"
+            "Help → Manual (F1) explains each one.\n\n"
             f"GUI config folder:\n{out}\n"
             f"({default_config_path(out).name} is updated on close).",
         )
 
     def _show_help_guide(self) -> None:
-        text = (
-            "<h3>Preprocessing GUI user guide</h3>"
-            "<p>This app wraps notebook workflow stages into tabs. Work left-to-right: "
-            "<b>Sync -> Verify -> Kerr -> Behavior -> Sync-free</b>. "
-            "Tab status dots show stage state (grey=not started, yellow=partial, "
-            "green=complete, red=stale).</p>"
-            "<h4>Sync tab (Stage 1)</h4>"
-            "<ul>"
-            "<li><b>Prepare data (eye + arena)</b>: scans/validates eye and arena video metadata.</li>"
-            "<li><b>Parse OE events</b>: loads or builds Open Ephys parsed event table.</li>"
-            "<li><b>Extract brightness</b>: computes eye brightness vectors (auto-ROI first).</li>"
-            "<li><b>Build arena grid</b>: creates the 60 Hz arena master timeline.</li>"
-            "<li><b>Build simple sync</b>: maps eye frames to OE time and summarizes tick/fps.</li>"
-            "<li><b>Open shift plot in browser</b>: opens the original Bokeh slider plot for manual alignment.</li>"
-            "<li><b>Left/Right shift spinboxes</b>: type shifts found in browser; "
-            "GUI values are inverse to Bokeh slider sign.</li>"
-            "<li><b>Apply shifts</b>: applies index-based shift to frame_idx+brightness only.</li>"
-            "<li><b>Frame insertion (advanced)</b>: manually insert duplicated frames by row position "
-            "or OE sample if dropped frames need correction.</li>"
-            "<li><b>Build final sync df</b>: merges both eyes onto arena grid using nearest-with-tolerance.</li>"
-            "<li><b>Verify final df</b>: recomputes mapping checks and shows match percentages; "
-            "native plot overlays left/right brightness plus LED events when available.</li>"
-            "<li><b>Export final_sync_df.csv</b>: writes synchronized outputs to analysis folder.</li>"
-            "</ul>"
-            "<h4>Sync tab — step 5 (DLC + jitter + finalize)</h4>"
-            "<ul>"
-            "<li><b>Read DLC + fit ellipses</b>: reads DeepLabCut CSVs and builds le/re ellipse tables "
-            "(requires exported final_sync_df.csv).</li>"
-            "<li><b>Compute jitter report</b>: long-running drift analysis saved to analysis folder.</li>"
-            "<li><b>Correct jitter &amp; catalog LED blinks</b>: applies jitter correction and "
-            "writes <code>led_blink</code> rows to <code>noise_epochs_{left,right}.csv</code> "
-            "(does not NaN eye data).</li>"
-            "<li><b>Apply selected noise to eye data…</b>: confirmed write that NaNs geometry "
-            "for chosen noise-epoch categories.</li>"
-            "<li><b>Preview outliers (both eyes)</b>: plots top_correlation_dist with flagged peaks in native pyqtgraph.</li>"
-            "<li><b>Apply removal (both eyes)</b>: NaNs outlier frames using the previewed indices.</li>"
-            "<li><b>Finalize &amp; export eye data</b>: writes left_eye_data.csv and right_eye_data.csv.</li>"
-            "</ul>"
-            "<h4>Batch (bottom of Sync tab)</h4>"
-            "<p>When you launched the GUI with multiple blocks (e.g. <code>015,016,017</code>), "
-            "use <b>Run for all blocks</b> to run a long step on every loaded block sequentially. "
-            "Each block must already have the upstream outputs that step needs (e.g. DLC batch "
-            "requires <code>final_sync_df.csv</code> per block). Use <b>Cancel batch</b> to stop "
-            "after the current block finishes.</p>"
-            "<h4>Other tabs (high-level)</h4>"
-            "<ul>"
-            "<li><b>Verify</b>: ellipse review, Kerr reference picking, pupil perimeter "
-            "(Commit bad datapoints → <code>pupil_perimeter</code> noise epochs; zoom + "
-            "contrast/saturation/gamma filters; Measure ROI for pixel width/height), "
-            "Sync DLC re-fit masks DLC keypoints.</li>"
-            "<li><b>Kerr</b>: calculates and exports Kerr angle CSV outputs; optional "
-            "Exclude noise epochs checkbox masks selected categories in memory only.</li>"
-            "<li><b>Calibration</b>: landmark ROI / manual pixel-size → LR_pix_size.csv.</li>"
-            "<li><b>Saccades</b>: velocity threshold tuning (100 s windows), detect &amp; finalize events.</li>"
-            "<li><b>Behavior</b>: threshold-based behavioral state extraction from lizMov data.</li>"
-            "<li><b>Sync-free</b>: optional alternative ellipse-to-Kerr mapping pipeline.</li>"
-            "</ul>"
-            "<p><b>Tip:</b> if a downstream tab is red (stale), re-run its upstream stage first.</p>"
-            "<h4>GUI config folder</h4>"
-            "<p>Session prefs (<code>preproc_gui_config.yaml</code>) default to the "
-            "repository <code>configs/</code> folder. Override with <code>--output</code>, "
-            "the setup dialog, or <b>File → Change GUI config folder…</b>. "
-            "Last-used experiment/animal/block and stage defaults are saved there on close.</p>"
-        )
-        msg = QtWidgets.QMessageBox(self)
-        msg.setWindowTitle("Preprocessing GUI - Help")
-        msg.setIcon(QtWidgets.QMessageBox.Icon.Information)
-        msg.setTextFormat(QtCore.Qt.TextFormat.RichText)
-        msg.setText(text)
-        msg.setStandardButtons(QtWidgets.QMessageBox.StandardButton.Ok)
-        msg.exec()
+        """Open the manual at the topic for the current tab (else "Start here")."""
+        if self._help_dialog is None:
+            self._help_dialog = HelpDialog(self)
+        dialog = self._help_dialog
+        current = self._tab_widget.currentWidget()
+        label = getattr(current, "tab_label", None)
+        title = label if label in dialog.topic_titles() else "Start here"
+        dialog.open_at(title)
 
     def closeEvent(self, event: QtGui.QCloseEvent) -> None:
         try:
@@ -616,11 +536,13 @@ class PreprocessingGuiWindow(QtWidgets.QMainWindow):
 
 def _upstream_tabs(tab_id: str) -> list[str]:
     """Static dependency graph used by the status bus for STALE detection."""
+    ids_by_name = {cls.__name__: cls.tab_id for cls in _TAB_CLASSES}
+    for spec in experimental_tab_specs():
+        if ids_by_name.get(spec["name"]) == tab_id:
+            return list(spec.get("upstream", ()))
     return {
         "sync": [],
         "verify": ["sync"],
-        "refine": ["sync", "verify"],
-        "conicoid": ["sync", "verify"],
         "kerr": ["sync", "verify"],
         "calibration": [],
         "saccades": ["kerr"],

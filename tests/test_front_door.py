@@ -30,6 +30,21 @@ def qapp():
     yield app
 
 
+@pytest.fixture(autouse=True)
+def every_tool_present(monkeypatch):
+    """Act as if all three tools are installed, whatever this version holds.
+
+    On main, Annotate and Explore may not be there yet; the tests below are
+    about what the front door does, not about which tools this version has.
+    """
+    real = launcher.Tool.available
+    monkeypatch.setattr(
+        launcher.Tool,
+        "available",
+        lambda self: True if self.module.startswith("eye_tracking_system_tools.annotation.") else real(self),
+    )
+
+
 @pytest.fixture
 def settings(tmp_path):
     return QtCore.QSettings(str(tmp_path / "front_door.ini"), QtCore.QSettings.Format.IniFormat)
@@ -90,6 +105,12 @@ def test_annotate_and_explore_args(block):
     assert launcher._annotate_args(block) == ["--block", str(block)]
     assert launcher._annotate_args(None) == []
     assert launcher._explore_args(block) == []
+
+
+def test_preprocess_is_always_present():
+    import importlib.util
+
+    assert importlib.util.find_spec(TOOLS[0].module) is not None
 
 
 def test_every_tool_names_a_real_module():

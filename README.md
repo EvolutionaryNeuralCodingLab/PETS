@@ -74,7 +74,7 @@ conda activate eye_repo_mac      # or eye_repo_win / eye_repo_linux
 pets
 ```
 
-(`python -m eye_tracking_system_tools.annotation` does the same.) Choose a block folder (`…/<animal>/<date>/block_NNN`) and press a tool: it opens in its own window with that block filled in. The front door remembers the last block. Its **Help** button explains the three tools in one screen.
+(`python -m eye_tracking_system_tools.annotation` does the same.) Choose a block folder (`…/<animal>/<date>/block_NNN`) and press a tool: it opens in its own window with that block filled in. The front door remembers the last block. Its **Help** button explains the three tools in one screen. A tool that is not in your version of PETS yet shows greyed out.
 
 If `pets` is not found, the environment was installed before the front door existed: run `pip install -e .` once in the PETS folder. Each tool can still be opened directly, as described below.
 

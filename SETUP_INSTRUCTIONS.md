@@ -35,6 +35,17 @@ Or: `bash scripts/setup_eye_repo_mac.sh`
 
 Do **not** use `environment_linux.yml` on macOS — it pulls Linux-only packages (`libegl`, `xcb-util-cursor`) that are unavailable on `osx-arm64` / `osx-64`.
 
+## Open the tools
+
+```bash
+conda activate eye_repo_mac   # or eye_repo_win / eye_repo_linux
+pets
+```
+
+`pets` opens the front door: choose a block folder (`…/<animal>/<date>/block_NNN`), then press **Preprocess**, **Annotate** or **Explore**. Each opens in its own window with that block filled in; **Help** explains the three tools. A tool not in your version of PETS yet shows greyed out. `python -m eye_tracking_system_tools.annotation` does the same.
+
+If `pets` is not found, the environment was set up before the front door existed: run `pip install -e .` once in the PETS folder (with the environment active).
+
 ## Environment files
 
 | File | Env name | Platform |

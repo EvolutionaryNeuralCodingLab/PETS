@@ -65,6 +65,21 @@ Run the smoke test to verify imports:
 python examples/smoke_preprocessing_imports.py
 ```
 
+## Opening the tools: `pets`
+
+PETS has three GUIs: **Preprocess** (the Preprocessing GUI), **Annotate** (Block Annotator) and **Explore** (Event Explorer). One small window, the front door, opens any of them:
+
+```bash
+conda activate eye_repo_mac      # or eye_repo_win / eye_repo_linux
+pets
+```
+
+(`python -m eye_tracking_system_tools.annotation` does the same.) Choose a block folder (`…/<animal>/<date>/block_NNN`) and press a tool: it opens in its own window with that block filled in. The front door remembers the last block. Its **Help** button explains the three tools in one screen. A tool that is not in your version of PETS yet shows greyed out.
+
+If `pets` is not found, the environment was installed before the front door existed: run `pip install -e .` once in the PETS folder. Each tool can still be opened directly, as described below.
+
+All three GUIs are built on one shared base, `annotation/shared/` (block loading, the video player, the Open Ephys reader, the eye-data finder). A GUI uses the base and never another GUI; `tests/test_gui_layers.py` checks this.
+
 ## Block Annotator GUI
 
 Standalone PyQt6 app for synchronized review of arena + eye videos, Open Ephys traces, and event annotations on blocks with `analysis/final_sync_df.csv`.
@@ -209,7 +224,8 @@ python scripts/validate_preprocessing_gui_load.py `
 
 ```
 src/eye_tracking_system_tools/
-├── annotation/          # Block Annotator + Event Explorer GUIs
+├── annotation/          # The GUIs: launcher.py (the front door, `pets`), shared/ (their common base),
+│                        # preprocessing_gui/, block_annotator/, event_explorer/
 ├── preprocessing/       # Data synchronization and preprocessing
 │   ├── block_synchronization.ipynb
 │   ├── data_verification.ipynb

@@ -28,6 +28,10 @@ dependencies = [
     "PyYAML>=6.0",
 ]
 
+[project.scripts]
+# The front door: opens Preprocess, Annotate or Explore.
+pets = "eye_tracking_system_tools.annotation.launcher:main"
+
 [project.optional-dependencies]
 dev = [
     "pytest>=8.0",

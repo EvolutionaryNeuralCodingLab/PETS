@@ -30,14 +30,16 @@ def test_tab_order_explore_before_saccades():
     )
 
     ids = [cls.tab_id for cls in _TAB_CLASSES]
-    assert ids.index("verify") < ids.index("refine") < ids.index("conicoid") < ids.index("kerr")
+    assert ids.index("verify") < ids.index("kerr")
+    if "refine" in ids and "conicoid" in ids:  # experimental, working branches only
+        assert ids.index("verify") < ids.index("refine") < ids.index("conicoid") < ids.index("kerr")
     assert ids.index("explore") < ids.index("saccades")
     assert ExploreTab.tab_label == "Data Exploration"
     assert SaccadesTab.tab_label == "Saccades"
 
 
 def test_saccade_intervals_by_eye_and_ms_in_intervals():
-    from eye_tracking_system_tools.annotation.preprocessing_gui.explore_video_panel import (
+    from eye_tracking_system_tools.annotation.shared.explore_video_panel import (
         ms_in_intervals,
         saccade_intervals_by_eye,
     )
@@ -59,7 +61,7 @@ def test_saccade_intervals_by_eye_and_ms_in_intervals():
 
 
 def test_draw_saccade_circle_marks_corner():
-    from eye_tracking_system_tools.annotation.block_annotator.video_widget import (
+    from eye_tracking_system_tools.annotation.shared.video_widget import (
         draw_saccade_circle,
     )
 
@@ -73,7 +75,7 @@ def test_draw_saccade_circle_marks_corner():
 
 
 def test_video_panel_saccade_active_in_prepare_frame(qapp_session):
-    from eye_tracking_system_tools.annotation.block_annotator.video_widget import (
+    from eye_tracking_system_tools.annotation.shared.video_widget import (
         VideoPanel,
         apply_display_transforms,
     )
@@ -98,12 +100,12 @@ def test_video_panel_saccade_active_in_prepare_frame(qapp_session):
 
 
 def test_explore_video_panel_sets_eye_saccade_flags(qapp_session):
-    from eye_tracking_system_tools.annotation.block_annotator.models import (
+    from eye_tracking_system_tools.annotation.shared.models import (
         AnnotatorConfig,
         BlockSession,
         compute_ms_axis,
     )
-    from eye_tracking_system_tools.annotation.preprocessing_gui.explore_video_panel import (
+    from eye_tracking_system_tools.annotation.shared.explore_video_panel import (
         ExploreVideoPanel,
     )
 

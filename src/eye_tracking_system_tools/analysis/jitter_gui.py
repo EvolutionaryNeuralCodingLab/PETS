@@ -12,8 +12,8 @@ Notebook (ipywidgets) front-ends for the jitter workflow.
   displacement; pools and plots only the ticked ones.
 
 Both render with the inline matplotlib backend (no ipympl / Qt needed).
-Used by ``development/jitter_mount_pipeline.ipynb`` and
-``development/eye_span_pipeline.ipynb``.
+Used by ``development/notebooks/jitter_mount_pipeline.ipynb`` and
+``development/notebooks/eye_span_pipeline.ipynb``.
 """
 
 from __future__ import annotations

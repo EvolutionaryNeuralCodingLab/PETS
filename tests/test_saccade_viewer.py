@@ -9,7 +9,7 @@ import pandas as pd
 import pytest
 
 from eye_tracking_system_tools.analysis.block_registry import BlockSpec
-from eye_tracking_system_tools.analysis.saccade_viewer.artifacts import (
+from eye_tracking_system_tools.analysis.saccade_verification.tags import (
     apply_saved_tags,
     merge_tag_rows,
     merge_verification_tags,
@@ -23,7 +23,7 @@ from eye_tracking_system_tools.analysis.saccade_viewer.event_clip import (
     clip_ms_bounds,
     next_unset_index,
 )
-from eye_tracking_system_tools.analysis.saccade_viewer.models import (
+from eye_tracking_system_tools.analysis.saccade_verification.models import (
     VerificationEvent,
     compute_event_id,
     normalize_event_batch,

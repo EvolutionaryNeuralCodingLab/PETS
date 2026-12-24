@@ -8,14 +8,14 @@ from PyQt6 import QtCore, QtGui, QtWidgets
 
 from eye_tracking_system_tools.analysis.block_registry import BlockSpec, load_registry
 from eye_tracking_system_tools.analysis.param_tune import load_trace_bundle
-from eye_tracking_system_tools.analysis.saccade_viewer.artifacts import (
+from eye_tracking_system_tools.analysis.saccade_verification.tags import (
     apply_saved_tags,
     save_verification_tags,
 )
 from eye_tracking_system_tools.analysis.saccade_viewer.event_clip import next_unset_index
 from eye_tracking_system_tools.analysis.saccade_viewer.event_trace_panel import EventTracePanel
 from eye_tracking_system_tools.analysis.saccade_viewer.event_video_panel import EventVideoPanel
-from eye_tracking_system_tools.analysis.saccade_viewer.models import (
+from eye_tracking_system_tools.analysis.saccade_verification.models import (
     EventBatch,
     PairingTag,
     VerificationEvent,
@@ -23,7 +23,7 @@ from eye_tracking_system_tools.analysis.saccade_viewer.models import (
     count_by_status,
     normalize_event_batch,
 )
-from eye_tracking_system_tools.annotation.preprocessing_gui.explore_video_window import (
+from eye_tracking_system_tools.annotation.shared.explore_video_window import (
     VideoLoadWorker,
 )
 
@@ -309,10 +309,10 @@ Columns: <code>verification_status</code> (good/bad/unset),
         out = spec.analysis_path
 
         def load_fn():
-            from eye_tracking_system_tools.annotation.block_annotator.block_loader import (
+            from eye_tracking_system_tools.annotation.shared.block_loader import (
                 load_block_session,
             )
-            from eye_tracking_system_tools.annotation.block_annotator.models import (
+            from eye_tracking_system_tools.annotation.shared.models import (
                 AnnotatorConfig,
             )
 

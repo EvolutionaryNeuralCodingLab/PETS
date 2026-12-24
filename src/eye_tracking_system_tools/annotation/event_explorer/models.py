@@ -10,7 +10,8 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from eye_tracking_system_tools.annotation.block_annotator.models import AnnotationEvent
+from eye_tracking_system_tools.annotation.shared.eye_csv_resolver import ColumnMap
+from eye_tracking_system_tools.annotation.shared.models import AnnotationEvent
 
 EXPLORER_VERSION = "0.1.0"
 SESSION_SCHEMA_VERSION = 1
@@ -79,13 +80,6 @@ class EventRecord:
             annotation_path=Path(annotation_path),
             block_path=Path(block_path),
         )
-
-
-@dataclass
-class ColumnMap:
-    pupil: str | None = None
-    l_degrees: str | None = None
-    r_degrees: str | None = None
 
 
 @dataclass

@@ -204,7 +204,7 @@ def test_explore_plot_panel_version_combo(qapp_session, tmp_path: Path):
 
 
 def test_explore_video_panel_instantiates(qapp_session):
-    from eye_tracking_system_tools.annotation.preprocessing_gui.explore_video_panel import (
+    from eye_tracking_system_tools.annotation.shared.explore_video_panel import (
         ExploreVideoPanel,
     )
 
@@ -272,7 +272,7 @@ def test_explore_playhead_emits_on_release_not_drag(qapp_session):
 def test_video_panel_prepare_frame_returns_qimage(qapp_session):
     from PyQt6 import QtGui
 
-    from eye_tracking_system_tools.annotation.block_annotator.video_widget import (
+    from eye_tracking_system_tools.annotation.shared.video_widget import (
         VideoPanel,
         numpy_array_to_qimage,
     )
@@ -303,7 +303,7 @@ def test_video_panel_prepare_frame_returns_qimage(qapp_session):
 def test_video_panel_display_image_sets_pixmap(qapp_session):
     from PyQt6 import QtGui
 
-    from eye_tracking_system_tools.annotation.block_annotator.video_widget import (
+    from eye_tracking_system_tools.annotation.shared.video_widget import (
         MISSING_TEXT,
         VideoPanel,
         numpy_array_to_qimage,
@@ -325,7 +325,7 @@ def test_video_panel_display_image_sets_pixmap(qapp_session):
 def test_video_panel_fast_scale_toggle(qapp_session):
     from PyQt6 import QtCore
 
-    from eye_tracking_system_tools.annotation.block_annotator.video_widget import (
+    from eye_tracking_system_tools.annotation.shared.video_widget import (
         VideoPanel,
     )
 
@@ -356,7 +356,7 @@ def test_video_panel_fast_scale_toggle(qapp_session):
 
 
 def _make_video_session(n: int = 5):
-    from eye_tracking_system_tools.annotation.block_annotator.models import (
+    from eye_tracking_system_tools.annotation.shared.models import (
         AnnotatorConfig,
         BlockSession,
         compute_ms_axis,
@@ -380,7 +380,7 @@ def _make_video_session(n: int = 5):
 
 
 def test_explore_video_panel_skips_unchanged_frame_ids(qapp_session):
-    from eye_tracking_system_tools.annotation.preprocessing_gui.explore_video_panel import (
+    from eye_tracking_system_tools.annotation.shared.explore_video_panel import (
         ExploreVideoPanel,
     )
 
@@ -399,7 +399,7 @@ def test_explore_video_panel_skips_unchanged_frame_ids(qapp_session):
 
 
 def test_explore_video_panel_pause_repaints_smoothly(qapp_session):
-    from eye_tracking_system_tools.annotation.preprocessing_gui.explore_video_panel import (
+    from eye_tracking_system_tools.annotation.shared.explore_video_panel import (
         ExploreVideoPanel,
     )
 

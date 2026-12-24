@@ -23,11 +23,11 @@ from mathutils import Matrix, Quaternion, Vector
 REPO = Path(__file__).resolve().parents[1]
 if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
+from physical_eye_simulation.local_paths import MESH_CACHE  # noqa: E402
 from physical_eye_simulation.mesh_frames import obj_yup_to_blender_zup  # noqa: E402
 
-# The decimated MRI meshes stay local (not in git); this is where the prep step
-# writes them. Override with --cache-dir.
-CACHE = REPO / "development" / "eye_simulation" / "cache"
+# The decimated MRI meshes stay local (not in git). Override with --cache-dir.
+CACHE = MESH_CACHE
 ANNOT = REPO / "physical_eye_simulation" / "geometry"
 OUT_ROOT = REPO / "outputs" / "physical_eye_simulation_runs"
 

@@ -1,0 +1,16 @@
+# One-section check of the hazy left eye (section_check.py). Window = seconds into the LE video.
+# Second stretch (block 018), to see if the block-013 reading holds; numbers only.
+experiments: /Volumes/Data/Nimrod/experiments
+animal: PV_210
+analysis: left_eye_haze   # output folder under <animal>/_analysis/
+day: "2026_12_03"
+block: "018"
+checked_eye: LE
+other_eye: RE
+window_s: [1680, 1770]
+fps: 60
+cutoffs: [0.95, 0.7, 0.5, 0.3]
+reference_cutoff: 0.7
+tag: b018_section_1680-1770s
+render_clip: false
+clip_scale: 0.5

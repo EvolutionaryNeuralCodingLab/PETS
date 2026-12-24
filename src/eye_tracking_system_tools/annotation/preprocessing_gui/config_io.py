@@ -47,7 +47,10 @@ class PreprocConfig:
     arena_target_fps: float = 60.0
     arena_fps_tol_hz: float = 5.0
     final_sync_tol_frac: float = 0.9
-    dlc_threshold_to_use: float = 0.95
+    # 0.7 as in the batch; 0.95 dropped the PV_210 left eye entirely (2026-12-09)
+    dlc_threshold_to_use: float = 0.7
+    dlc_threshold_left: float | None = None  # None: use dlc_threshold_to_use
+    dlc_threshold_right: float | None = None
     jitter_max_distance: int = 60
     jitter_diff_threshold: int = 5
     jitter_gap_to_bridge: int = 24

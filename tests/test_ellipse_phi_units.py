@@ -6,7 +6,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from eye_tracking_system_tools.annotation.block_annotator.video_widget import (
+from eye_tracking_system_tools.annotation.shared.video_widget import (
     draw_ellipse_overlay,
 )
 from eye_tracking_system_tools.preprocessing.data_verification_utils import (

@@ -12,10 +12,10 @@ import pyqtgraph as pg
 from PyQt6 import QtCore, QtGui, QtWidgets
 
 from eye_tracking_system_tools.analysis.eye_movement_span import percentile_axis_span
-from eye_tracking_system_tools.annotation.block_annotator.video_widget import (
+from eye_tracking_system_tools.annotation.shared.video_widget import (
     numpy_rgb_to_qpixmap,
 )
-from eye_tracking_system_tools.annotation.preprocessing_gui.qt_roi_picker import (
+from eye_tracking_system_tools.annotation.shared.qt_roi_picker import (
     QtRoiPickerDialog,
 )
 from eye_tracking_system_tools.preprocessing.calculate_kerr_angles import (

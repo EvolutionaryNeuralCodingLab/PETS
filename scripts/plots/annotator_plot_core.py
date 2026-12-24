@@ -14,17 +14,17 @@ from matplotlib import rcParams
 from matplotlib.axes import Axes
 from matplotlib.figure import Figure
 
-from eye_tracking_system_tools.annotation.block_annotator.block_loader import (
+from eye_tracking_system_tools.annotation.shared.block_loader import (
     load_block_session,
 )
-from eye_tracking_system_tools.annotation.block_annotator.models import AnnotatorConfig
+from eye_tracking_system_tools.annotation.shared.models import AnnotatorConfig
 from eye_tracking_system_tools.annotation.event_explorer.catalog import (
     build_catalog,
     discover_annotation_files,
     event_types_in_catalog,
     load_events_from_file,
 )
-from eye_tracking_system_tools.annotation.event_explorer.eye_csv_resolver import (
+from eye_tracking_system_tools.annotation.shared.eye_csv_resolver import (
     build_column_map,
     detect_degrees_column,
     load_eye_dataframe,

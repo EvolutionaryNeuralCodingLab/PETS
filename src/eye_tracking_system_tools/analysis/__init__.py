@@ -1,20 +1,6 @@
-"""Analyzed-block → event tables → figure export pipelines (Phase 1)."""
+"""Analysis of synchronized blocks: saccades, eye traces, calibration, exports.
 
-from eye_tracking_system_tools.analysis.block_registry import (
-    BlockSpec,
-    load_registry,
-)
-from eye_tracking_system_tools.analysis.pipeline import (
-    build_event_tables,
-    run_figure_exports,
-)
-from eye_tracking_system_tools.analysis.run_layout import RunDirs, resolve_run_dir
-
-__all__ = [
-    "BlockSpec",
-    "load_registry",
-    "build_event_tables",
-    "run_figure_exports",
-    "RunDirs",
-    "resolve_run_dir",
-]
+Import the submodule you need, for example
+``from eye_tracking_system_tools.analysis.saccade_export import ...``.
+Nothing is imported here, so one helper never pulls in the others.
+"""

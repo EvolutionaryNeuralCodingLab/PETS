@@ -6,7 +6,7 @@ clip** (p5–p95 by default) of pupil position in **pixels** (``center_x`` /
 ``center_y``) and **degrees** (recentered Kerr ``k_phi`` / ``k_theta``).
 
 Block collection reuses :class:`~eye_tracking_system_tools.analysis.jitter_gui.JitterBlockBrowser`
-with ``require="eye"`` (see ``development/eye_span_pipeline.ipynb``).
+with ``require="eye"``.
 
 Tool 2 (µm scaling + jitter ratio) lives with the jitter mount pipeline.
 """
@@ -42,7 +42,7 @@ SPAN_REGISTRY_HEADER = """\
 # Each block_path must contain analysis/ eye CSVs with center_x/center_y
 # and preferably Kerr k_phi/k_theta (degrees).
 #
-# Edit by hand, or populate with development/eye_span_pipeline.ipynb
+# Edit by hand, or populate with the block browser
 # (JitterBlockBrowser with require=\"eye\", registry_format=\"paper\").
 #
 """

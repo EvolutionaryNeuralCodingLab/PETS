@@ -9,18 +9,18 @@ from eye_tracking_system_tools.annotation.block_annotator.config_io import (
     ensure_config_template,
     load_config,
 )
-from eye_tracking_system_tools.annotation.block_annotator.models import (
+from eye_tracking_system_tools.annotation.shared.models import (
     AnnotatorConfig,
     compute_ms_axis,
 )
-from eye_tracking_system_tools.annotation.block_annotator.persistence import (
+from eye_tracking_system_tools.annotation.shared.persistence import (
     annotation_filename,
     save_annotations,
 )
-from eye_tracking_system_tools.annotation.block_annotator.block_loader import (
+from eye_tracking_system_tools.annotation.shared.block_loader import (
     infer_metadata,
 )
-from eye_tracking_system_tools.annotation.block_annotator.oe_streams import (
+from eye_tracking_system_tools.annotation.shared.oe_streams import (
     OEStream,
     _as_sequence,
     list_oe_streams,
@@ -28,7 +28,7 @@ from eye_tracking_system_tools.annotation.block_annotator.oe_streams import (
 
 
 def test_video_reader_sequential_advance_without_seek(monkeypatch):
-    from eye_tracking_system_tools.annotation.block_annotator import video_widget as vw
+    from eye_tracking_system_tools.annotation.shared import video_widget as vw
 
     calls = {"set": 0, "read": 0}
 
@@ -71,7 +71,7 @@ def test_video_reader_sequential_advance_without_seek(monkeypatch):
 
 
 def test_apply_display_transforms_flip_then_annotate_order():
-    from eye_tracking_system_tools.annotation.block_annotator.video_widget import (
+    from eye_tracking_system_tools.annotation.shared.video_widget import (
         apply_display_transforms,
     )
 
@@ -88,7 +88,7 @@ def test_apply_display_transforms_flip_then_annotate_order():
 
 
 def test_safe_frame_rejects_int64_sentinel():
-    from eye_tracking_system_tools.annotation.block_annotator.models import _safe_frame
+    from eye_tracking_system_tools.annotation.shared.models import _safe_frame
 
     assert _safe_frame(-9.223372e18) is None
     assert _safe_frame(float("nan")) is None
@@ -164,7 +164,7 @@ def test_save_annotations_roundtrip(tmp_path):
             "R_values": [0, 0],
         }
     )
-    from eye_tracking_system_tools.annotation.block_annotator.models import (
+    from eye_tracking_system_tools.annotation.shared.models import (
         BlockSession,
         AnnotationEvent,
     )

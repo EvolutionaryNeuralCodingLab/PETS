@@ -1,0 +1,20 @@
+# main holds only finished, tested work: no development/ folder, and no path
+# into one. See docs/branches.md.
+name: main guard
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+jobs:
+  no-development-on-main:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: No development/ on main
+        run: python scripts/check_main_has_no_development.py

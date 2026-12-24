@@ -10,7 +10,7 @@ import pandas as pd
 import pyqtgraph as pg
 from PyQt6 import QtCore, QtWidgets
 
-from eye_tracking_system_tools.annotation.preprocessing_gui.qt_roi_picker import (
+from eye_tracking_system_tools.annotation.shared.qt_roi_picker import (
     load_eye_brightness_lists,
 )
 from eye_tracking_system_tools.annotation.preprocessing_gui.ttl_mapping import (

@@ -2,23 +2,26 @@
 
 from __future__ import annotations
 
+import copy
+
 from PyQt6 import QtCore, QtWidgets
 
-from eye_tracking_system_tools.annotation.block_annotator.models import (
-    AnnotatorConfig,
+from eye_tracking_system_tools.annotation.shared.models import (
     AnnotationEvent,
     BlockSession,
 )
 
 
 class AnnotationPanel(QtWidgets.QWidget):
-    event_marked = QtCore.pyqtSignal(object)
+    save_requested = QtCore.pyqtSignal()
+    events_changed = QtCore.pyqtSignal()
     seek_requested = QtCore.pyqtSignal(float)
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self._session: BlockSession | None = None
         self._events: list[AnnotationEvent] = []
+        self._undo: list[list[AnnotationEvent]] = []
         self._current_index = 0
 
         layout = QtWidgets.QVBoxLayout(self)
@@ -37,9 +40,12 @@ class AnnotationPanel(QtWidgets.QWidget):
         btn_row = QtWidgets.QHBoxLayout()
         self._btn_mark = QtWidgets.QPushButton("Mark event")
         self._btn_delete = QtWidgets.QPushButton("Delete")
-        self._btn_save = QtWidgets.QPushButton("Save JSON")
+        self._btn_undo = QtWidgets.QPushButton("Undo")
+        self._btn_undo.setEnabled(False)
+        self._btn_save = QtWidgets.QPushButton("Save now")
         btn_row.addWidget(self._btn_mark)
         btn_row.addWidget(self._btn_delete)
+        btn_row.addWidget(self._btn_undo)
         btn_row.addWidget(self._btn_save)
         layout.addLayout(btn_row)
 
@@ -62,6 +68,7 @@ class AnnotationPanel(QtWidgets.QWidget):
 
         self._btn_mark.clicked.connect(self._mark_event)
         self._btn_delete.clicked.connect(self._delete_selected)
+        self._btn_undo.clicked.connect(self.undo)
         self._btn_save.clicked.connect(self._emit_save)
         self._list.currentRowChanged.connect(self._on_row_changed)
         self._edit_note.editingFinished.connect(self._apply_edit_to_selected)
@@ -71,6 +78,9 @@ class AnnotationPanel(QtWidgets.QWidget):
     def set_session(self, session: BlockSession, events: list[AnnotationEvent]) -> None:
         self._session = session
         self._events = list(events)
+        self._undo.clear()
+        self._btn_undo.setEnabled(False)
+        self._edit_note.clear()
         self.reload_event_types(session.config.event_types)
         self._half_width.setValue(session.config.default_range_half_width_ms)
         self._refresh_list()
@@ -97,11 +107,49 @@ class AnnotationPanel(QtWidgets.QWidget):
         return list(self._events)
 
     def _emit_save(self) -> None:
-        self.event_marked.emit(None)
+        self.commit_edit()
+        self.save_requested.emit()
+
+    def commit_edit(self) -> None:
+        """Take in what is typed in the fields but not entered yet."""
+        self._apply_edit_to_selected()
+
+    def _before_change(self) -> None:
+        self._undo.append(copy.deepcopy(self._events))
+        del self._undo[:-100]
+        self._btn_undo.setEnabled(True)
+
+    def undo(self) -> None:
+        """Take back the last mark, delete or edit."""
+        if not self._undo:
+            return
+        row = self._list.currentRow()
+        self._events = self._undo.pop()
+        self._btn_undo.setEnabled(bool(self._undo))
+        self._refresh_list()
+        self._select(min(row, len(self._events) - 1))
+        self.events_changed.emit()
+
+    def _select(self, row: int) -> None:
+        """Select a row and show it in the fields, without moving the video."""
+        self._list.blockSignals(True)
+        self._list.setCurrentRow(row)
+        self._list.blockSignals(False)
+        self._show_in_fields(row)
+
+    def _show_in_fields(self, row: int) -> None:
+        if not 0 <= row < len(self._events):
+            self._edit_note.clear()
+            return
+        ev = self._events[row]
+        self._edit_note.setText(ev.note)
+        self._edit_start.setValue(ev.start_ms)
+        self._edit_end.setValue(ev.end_ms)
 
     def _mark_event(self) -> None:
         if self._session is None:
             return
+        self.commit_edit()
         hw = float(self._half_width.value())
         tp = self._session.ms_at(self._current_index)
         ev = AnnotationEvent(
@@ -116,44 +164,74 @@ class AnnotationPanel(QtWidgets.QWidget):
         ev.arena_frame = arena
         ev.l_eye_frame = le
         ev.r_eye_frame = re
+        self._before_change()
         self._events.append(ev)
         self._refresh_list()
         self._list.setCurrentRow(len(self._events) - 1)
+        self.events_changed.emit()
 
     def _delete_selected(self) -> None:
         row = self._list.currentRow()
         if 0 <= row < len(self._events):
+            self._before_change()
             del self._events[row]
             self._refresh_list()
+            self._select(min(row, len(self._events) - 1))
+            self.events_changed.emit()
 
     def _on_row_changed(self, row: int) -> None:
         if row < 0 or row >= len(self._events):
             return
-        ev = self._events[row]
-        self._edit_note.setText(ev.note)
-        self._edit_start.setValue(ev.start_ms)
-        self._edit_end.setValue(ev.end_ms)
-        self.seek_requested.emit(ev.timepoint_ms)
+        self._show_in_fields(row)
+        self.seek_requested.emit(self._events[row].timepoint_ms)
 
     def _apply_edit_to_selected(self) -> None:
         row = self._list.currentRow()
         if row < 0 or row >= len(self._events):
             return
         ev = self._events[row]
-        ev.note = self._edit_note.text()
-        ev.start_ms = float(self._edit_start.value())
-        ev.end_ms = float(self._edit_end.value())
-        ev.timepoint_ms = 0.5 * (ev.start_ms + ev.end_ms)
-        ev.range_half_width_ms = 0.5 * (ev.end_ms - ev.start_ms)
-        self._refresh_list()
-        self._list.setCurrentRow(row)
+        note = self._edit_note.text()
+        start, end = float(self._edit_start.value()), float(self._edit_end.value())
+        # The fields show two decimals: compare at that precision, so that only looking at an
+        # event never changes its times.
+        new_start = abs(start - round(ev.start_ms, 2)) > 0.004
+        new_end = abs(end - round(ev.end_ms, 2)) > 0.004
+        if note == ev.note and not (new_start or new_end):
+            return
+        self._before_change()
+        ev.note = note
+        if new_start or new_end:
+            width = ev.end_ms - ev.start_ms
+            start = start if new_start else ev.start_ms
+            end = end if new_end else ev.end_ms
+            if end < start:  # one edge was moved past the other: move the whole event with it
+                start, end = (start, start + width) if new_start else (end - width, end)
+            ev.start_ms, ev.end_ms = start, end
+            ev.timepoint_ms = 0.5 * (start + end)
+            ev.range_half_width_ms = 0.5 * (end - start)
+            self._follow_time(ev)
+            self._select(row)
+        self._list.item(row).setText(self._label(ev))
+        self.events_changed.emit()
+
+    def _follow_time(self, ev: AnnotationEvent) -> None:
+        """Point the event's row and video frames at its time (Event Explorer reads by frame)."""
+        ev.row_index = self._session.index_at_ms(ev.timepoint_ms)
+        frames = (None, None, None)
+        if ev.row_index is not None:
+            frames = self._session.frame_ids_at(ev.row_index)
+        ev.arena_frame, ev.l_eye_frame, ev.r_eye_frame = frames
+
+    @staticmethod
+    def _label(ev: AnnotationEvent) -> str:
+        return (
+            f"{ev.event_type} @ {ev.timepoint_ms:.1f} ms "
+            f"[{ev.start_ms:.0f}–{ev.end_ms:.0f}]"
+        )
 
     def _refresh_list(self) -> None:
         self._list.blockSignals(True)
         self._list.clear()
         for ev in self._events:
-            self._list.addItem(
-                f"{ev.event_type} @ {ev.timepoint_ms:.1f} ms "
-                f"[{ev.start_ms:.0f}–{ev.end_ms:.0f}]"
-            )
+            self._list.addItem(self._label(ev))
         self._list.blockSignals(False)

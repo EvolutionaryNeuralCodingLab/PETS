@@ -65,6 +65,21 @@ Run the smoke test to verify imports:
 python examples/smoke_preprocessing_imports.py
 ```
 
+## Opening the tools: `pets`
+
+PETS has three GUIs: **Preprocess** (the Preprocessing GUI), **Annotate** (Block Annotator) and **Explore** (Event Explorer). One small window, the front door, opens any of them:
+
+```bash
+conda activate eye_repo_mac      # or eye_repo_win / eye_repo_linux
+pets
+```
+
+(`python -m eye_tracking_system_tools.annotation` does the same.) Choose a block folder (`…/<animal>/<date>/block_NNN`) and press a tool: it opens in its own window with that block filled in. The front door remembers the last block. Its **Help** button explains the three tools in one screen. A tool that is not in your version of PETS yet shows greyed out.
+
+If `pets` is not found, the environment was installed before the front door existed: run `pip install -e .` once in the PETS folder. Each tool can still be opened directly, as described below.
+
+All three GUIs are built on one shared base, `annotation/shared/` (block loading, the video player, the Open Ephys reader, the eye-data finder). A GUI uses the base and never another GUI; `tests/test_gui_layers.py` checks this.
+
 ## Block Annotator GUI
 
 Standalone PyQt6 app for synchronized review of arena + eye videos, Open Ephys traces, and event annotations on blocks with `analysis/final_sync_df.csv`.
@@ -103,19 +118,25 @@ step_rows: 1
 
 ### Per-block output JSON
 
-Saved under the output folder as `{animal}_{date}_block_{num}_annotations.json` (date segment omitted when unknown). Schema version 1; each event has `timepoint_ms`, `start_ms`, `end_ms`, `range_half_width_ms`, frame IDs, and optional `note`. **Save replaces the full event list** (no merge-by-id in v1).
+Saved under the output folder as `{animal}_{date}_block_{num}_annotations.json` (date segment omitted when unknown). Schema version 1; each event has `timepoint_ms`, `start_ms`, `end_ms`, `range_half_width_ms`, frame IDs, and optional `note`.
+
+Every mark, edit, delete and undo is saved right away; the bottom right of the window says **Saved**, or **NOT SAVED** with the reason (for example, the drive is gone). A file from before this session, or one that something else changed meanwhile, is first copied to `_superseded_<time>_annotator/` in the output folder. Changing the output folder to one that already has annotations for the block shows those; it does not write over them. Moving an event's start or end also moves its video frames, which Event Explorer reads.
 
 ### Controls
 
 - Transport: play/pause, slider, step buttons; speed 0.25×–4× (slow motion advances every row; fast-forward may skip rows).
-- Keyboard: Space (play/pause), R (reverse play), `[` / `]` (step ±1 row), `{` / `}` (jump ±N rows), M (mark event). See **Help → Keyboard shortcuts** in the app.
+- Keyboard: Space (play/pause), R (reverse play), `[` / `]` (step ±1 row), `{` / `}` (jump ±N rows), M (mark event), Ctrl+Z / Cmd+Z (undo). See **Help → Keyboard shortcuts** in the app.
 - Arena: dropdown selects one arena MP4; L/R panels support raw display flip (display only) or annotated ellipse overlay.
 - OE trace: stream dropdown (HS / ADC / AUX), downsample factor for overview plot, playhead synced to `ms_axis`.
+
+### Position QC review
+
+**File → Open position QC review** (or `--qc-review <folder>`) steps through short stretches where the tracked pupil centre jumps and comes back, to keep, correct or remove each one. The folders it opens are made by `rerun_from_dlc` (`preprocessing/batch/`). A version of PETS without that module can review such a folder but not make one.
 
 ### Tests
 
 ```bash
-pytest tests/test_block_annotator.py -q
+pytest tests/test_block_annotator.py tests/test_block_annotator_safety.py tests/test_position_qc_review.py -q
 ```
 
 ## Event Explorer GUI
@@ -205,13 +226,12 @@ python scripts/validate_preprocessing_gui_load.py `
   --experiment-path D:\sample_data_for_eye_repo --animal PV_106 --block 015
 ```
 
-See `development/PREPROCESSING_GUI_ACCEPTANCE.md` for scope and known gaps.
-
 ## Project Structure
 
 ```
 src/eye_tracking_system_tools/
-├── annotation/          # Block Annotator + Event Explorer GUIs
+├── annotation/          # The GUIs: launcher.py (the front door, `pets`), shared/ (their common base),
+│                        # preprocessing_gui/, block_annotator/, event_explorer/
 ├── preprocessing/       # Data synchronization and preprocessing
 │   ├── block_synchronization.ipynb
 │   ├── data_verification.ipynb

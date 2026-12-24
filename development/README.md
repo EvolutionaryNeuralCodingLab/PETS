@@ -8,6 +8,7 @@ One folder per piece of work. Each has a `README.md`: what it is, its branch, it
 |---|---|---|
 | `conicoid/` | Conicoid (Swirski) as the main gaze route, with Kerr as the check | **In progress** |
 | `left_eye_haze/` | Left eye on hazy videos: DLC retrain and reprocessing | **In progress** |
+| `saccade_count_check/` | Why the saccade detector counts so many events | **In progress** |
 | `ephys_analysis/` | Ephys analysis: talk figures, server batch scripts, arena brightness | Record |
 | `paper_revisions/` | Analyses for the published paper's revisions | Record |
 | `notebooks/` | The notebook front ends used before the GUIs | Record |

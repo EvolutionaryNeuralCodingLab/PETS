@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
+import os
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -37,12 +39,12 @@ def save_annotations(
     path = annotation_path(output_folder, session)
     now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
-    if path.exists():
-        with open(path, encoding="utf-8") as f:
-            existing = json.load(f)
-        created_at = created_at or existing.get("created_at", now)
-    else:
-        created_at = created_at or now
+    if created_at is None and path.exists():
+        try:
+            created_at = json.loads(path.read_text(encoding="utf-8")).get("created_at")
+        except (ValueError, AttributeError):
+            pass  # unreadable file: AnnotationStore keeps a copy of it before this write
+    created_at = created_at or now
 
     payload = {
         "schema_version": SCHEMA_VERSION,
@@ -59,8 +61,13 @@ def save_annotations(
         "events": [e.to_dict() for e in events],
     }
     path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "w", encoding="utf-8") as f:
+    # Written beside the file and then swapped in, so a crash never leaves half a file.
+    tmp = path.with_name(path.name + ".tmp")
+    with open(tmp, "w", encoding="utf-8") as f:
         json.dump(payload, f, indent=2)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, path)
     return path
 
 
@@ -72,3 +79,42 @@ def load_annotations(output_folder: Path, session: BlockSession) -> list[Annotat
     with open(path, encoding="utf-8") as f:
         data = json.load(f)
     return [AnnotationEvent.from_dict(e) for e in data.get("events", [])]
+
+
+class AnnotationStore:
+    """One block's annotation file in one output folder. Never overwrites work it has not kept.
+
+    A file that was there before this session, or that something else changed since the last
+    load or save, is first copied to ``_superseded_<time>_annotator/`` in the output folder.
+    """
+
+    def __init__(self, output_folder: Path, session: BlockSession):
+        self.output_folder = Path(output_folder)
+        self.session = session
+        self.last_backup: Path | None = None
+        self._written: str | None = None  # digest of what this session last wrote
+
+    @property
+    def path(self) -> Path:
+        return annotation_path(self.output_folder, self.session)
+
+    def load(self) -> list[AnnotationEvent]:
+        return load_annotations(self.output_folder, self.session)
+
+    def save(self, events: list[AnnotationEvent]) -> Path:
+        if self.path.exists():
+            current = self.path.read_bytes()
+            if hashlib.sha256(current).hexdigest() != self._written:
+                self.last_backup = self._keep_copy(current)
+        path = save_annotations(self.output_folder, self.session, events)
+        self._written = hashlib.sha256(path.read_bytes()).hexdigest()
+        return path
+
+    def _keep_copy(self, content: bytes) -> Path:
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+        folder = self.output_folder / f"_superseded_{stamp}_annotator"
+        folder.mkdir()
+        # Not named *_annotations.json, so Event Explorer does not read it as a second set.
+        copy = folder / f"{self.path.stem}_before_{stamp}.json"
+        copy.write_bytes(content)
+        return copy

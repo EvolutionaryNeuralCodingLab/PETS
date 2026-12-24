@@ -138,6 +138,15 @@ class BlockSession:
     def ms_at(self, index: int) -> float:
         return float(self.ms_axis[int(index)])
 
+    def index_at_ms(self, ms: float) -> int | None:
+        """The row nearest to ``ms``; None outside the block."""
+        if not self.n or not self.ms_min <= ms <= self.ms_max:
+            return None
+        i = int(np.searchsorted(self.ms_axis, ms, side="left"))
+        if i > 0 and ms - self.ms_axis[i - 1] < self.ms_axis[i] - ms:
+            i -= 1
+        return i
+
     def frame_ids_at(self, index: int) -> tuple[int | None, int | None, int | None]:
         row = self.row_at(index)
         return (

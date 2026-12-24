@@ -29,8 +29,7 @@ from eye_tracking_system_tools.annotation.shared.models import (
     first_timeline_index_with_frame,
 )
 from eye_tracking_system_tools.annotation.shared.persistence import (
-    load_annotations,
-    save_annotations,
+    AnnotationStore,
 )
 from eye_tracking_system_tools.annotation.shared.playback_controller import (
     PlaybackController,
@@ -149,6 +148,8 @@ class BlockAnnotatorWindow(QtWidgets.QMainWindow):
         self._output_folder = Path(output_folder)
         self._config_path = config_path
         self._session: BlockSession | None = None
+        self._store: AnnotationStore | None = None
+        self._unsaved = False
         self._arena_index = 0
 
         ensure_config_template(self._output_folder)
@@ -311,6 +312,8 @@ class BlockAnnotatorWindow(QtWidgets.QMainWindow):
         self._qc_panel.loop_changed.connect(self._qc_set_loop)
         self._qc_panel.keypoints_toggled.connect(self._qc_apply_keypoints)
 
+        self._save_state = QtWidgets.QLabel("")
+        self.statusBar().addPermanentWidget(self._save_state)
         self.statusBar().showMessage("Ready")
         self._setup_shortcuts()
 
@@ -339,7 +342,8 @@ class BlockAnnotatorWindow(QtWidgets.QMainWindow):
             w.valueChanged.connect(self._apply_display_sizes)
         self._show_oe_trace.toggled.connect(self._on_oe_trace_toggled)
         self._annotation.seek_requested.connect(self._seek_ms)
-        self._annotation.event_marked.connect(self._on_save_requested)
+        self._annotation.save_requested.connect(self._on_save_requested)
+        self._annotation.events_changed.connect(self._autosave)
         self._apply_display_sizes()
 
     def _single_step_rows(self) -> int:
@@ -460,6 +464,8 @@ class BlockAnnotatorWindow(QtWidgets.QMainWindow):
             self._update_frame()
 
     def _load_block_path(self, block_path: Path) -> None:
+        if not self._ok_to_leave():
+            return
         blocks = find_blocks_with_sync(block_path)
         if len(blocks) > 1:
             names = [str(b) for b in blocks]
@@ -510,6 +516,11 @@ class BlockAnnotatorWindow(QtWidgets.QMainWindow):
             )
             return
 
+        store = AnnotationStore(self._output_folder, session)
+        events = self._read_events(store)
+        if events is None:
+            return
+
         if not session.arena_videos and not session.le_videos:
             QtWidgets.QMessageBox.warning(
                 self,
@@ -524,7 +535,9 @@ class BlockAnnotatorWindow(QtWidgets.QMainWindow):
             )
 
         self._session = session
-        events = load_annotations(self._output_folder, session)
+        self._store = store
+        self._unsaved = False
+        self._save_state.clear()
         self._annotation.set_session(session, events)
 
         self._slider.setMaximum(max(0, session.n - 1))
@@ -562,17 +575,66 @@ class BlockAnnotatorWindow(QtWidgets.QMainWindow):
             f"PETS Block Annotator — {session.animal_call} block {session.block_num}"
         )
 
-    def _on_save_requested(self, _=None) -> None:
-        if self._session is None:
+    def _read_events(self, store: AnnotationStore):
+        """The events in the store's file; None (after telling the user) if it cannot be read."""
+        try:
+            return store.load()
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
+            QtWidgets.QMessageBox.critical(
+                self,
+                "Annotations",
+                f"Could not read the annotations in\n{store.path}\n\n{e}\n\n"
+                "Nothing was changed.",
+            )
+            return None
+
+    def _autosave(self) -> None:
+        """Every mark, edit, delete and undo goes to the block's file right away."""
+        self._save()
+
+    def _save(self) -> bool:
+        if self._store is None:
+            return True
+        self._unsaved = True
+        try:
+            path = self._store.save(self._annotation.events())
+        except OSError as e:
+            self._save_state.setText(f"<b style='color:#c0392b'>NOT SAVED</b>: {e.strerror or e}")
+            return False
+        self._unsaved = False
+        self._save_state.setText("Saved")
+        self._save_state.setToolTip(str(path))
+        return True
+
+    def _ok_to_leave(self) -> bool:
+        """Save what is open. If that fails, go on only if the user says so."""
+        if self._store is None:
+            return True
+        self._annotation.commit_edit()
+        if not self._unsaved or self._save():
+            return True
+        button = QtWidgets.QMessageBox.StandardButton
+        answer = QtWidgets.QMessageBox.question(
+            self,
+            "Annotations are not saved",
+            f"The last changes could not be saved to\n{self._store.path}\n\n"
+            "Go on and lose them?",
+            button.Discard | button.Cancel,
+            button.Cancel,
+        )
+        return answer == button.Discard
+
+    def _on_save_requested(self) -> None:
+        if self._store is None:
             return
-        path = save_annotations(
-            self._output_folder,
-            self._session,
-            self._annotation.events(),
-        )
-        QtWidgets.QMessageBox.information(
-            self, "Saved", f"Annotations saved to:\n{path}"
-        )
+        if self._save():
+            QtWidgets.QMessageBox.information(
+                self, "Saved", f"Annotations saved to:\n{self._store.path}"
+            )
+        else:
+            QtWidgets.QMessageBox.warning(
+                self, "Not saved", f"Could not save to:\n{self._store.path}"
+            )
 
     def _menu_open_block(self) -> None:
         path = QtWidgets.QFileDialog.getExistingDirectory(self, "Block folder")
@@ -582,8 +644,33 @@ class BlockAnnotatorWindow(QtWidgets.QMainWindow):
     def _menu_output_folder(self) -> None:
         path = QtWidgets.QFileDialog.getExistingDirectory(self, "Output folder")
         if path:
-            self._output_folder = Path(path)
-            ensure_config_template(self._output_folder)
+            self._change_output_folder(Path(path))
+
+    def _change_output_folder(self, folder: Path) -> None:
+        """Save here, then go on there: with that folder's events if it has any for this block."""
+        if not self._ok_to_leave():
+            return
+        if self._session is not None:
+            store = AnnotationStore(folder, self._session)
+            found = store.path.exists()
+            if found:
+                events = self._read_events(store)
+                if events is None:
+                    return
+                self._annotation.set_session(self._session, events)
+            self._store, self._unsaved = store, False
+            self._save_state.clear()
+            self._session.output_folder = folder
+        self._output_folder = folder
+        ensure_config_template(folder)
+        if self._session is None:
+            return
+        if found:
+            self.statusBar().showMessage(
+                "This folder already has annotations for this block: showing those.", 10000
+            )
+        elif self._annotation.events():
+            self._save()
 
     def _menu_add_event_type(self) -> None:
         name, ok = QtWidgets.QInputDialog.getText(
@@ -628,8 +715,9 @@ class BlockAnnotatorWindow(QtWidgets.QMainWindow):
         want = Path(block_path) if block_path else review.block_path
         if self._session is None or Path(self._session.block_path).resolve() != want.resolve():
             self._load_block_path(want)
-        if self._session is None:
-            return
+        if self._session is None or Path(self._session.block_path).resolve() != want.resolve():
+            return  # the block did not open, or the user stayed on the current one
+        self._save_qc_decisions()
         self._qc_review = review
         orig, corr = review.overlay_tables()
         panel = self._left_panel if review.eye == "left" else self._right_panel
@@ -699,9 +787,15 @@ class BlockAnnotatorWindow(QtWidgets.QMainWindow):
         if self._qc_review is not None:
             action()
 
-    def closeEvent(self, event) -> None:
+    def _save_qc_decisions(self) -> None:
         if self._qc_review is not None and self._qc_review.counts()["pending"] < self._qc_review.n:
             self._qc_panel.save()
+
+    def closeEvent(self, event) -> None:
+        if not self._ok_to_leave():
+            event.ignore()
+            return
+        self._save_qc_decisions()
         super().closeEvent(event)
 
     def _setup_shortcuts(self) -> None:
@@ -717,6 +811,7 @@ class BlockAnnotatorWindow(QtWidgets.QMainWindow):
         bind(QtCore.Qt.Key.Key_BraceRight, self._step_forward_jump)
         bind(QtCore.Qt.Key.Key_R, self._toggle_reverse_play)
         bind(QtCore.Qt.Key.Key_M, self._mark_event_shortcut)
+        bind(QtGui.QKeySequence.StandardKey.Undo, self._annotation.undo)
         for key, dec in DECISION_KEYS.items():
             bind(key, lambda k=key, d=dec: self._qc_key(k, lambda: self._qc_panel.decide(d)))
         bind(QtCore.Qt.Key.Key_K, lambda: self._qc_key("k", self._qc_panel.toggle_keypoints))
@@ -734,6 +829,7 @@ class BlockAnnotatorWindow(QtWidgets.QMainWindow):
 <tr><td><b>{{</b> (Shift+[)</td><td>Step back {jump} rows (jump size spinbox)</td></tr>
 <tr><td><b>}}</b> (Shift+])</td><td>Step forward {jump} rows</td></tr>
 <tr><td><b>M</b></td><td>Mark event (current type and range)</td></tr>
+<tr><td><b>Ctrl+Z</b> (Cmd+Z on Mac)</td><td>Undo the last mark, edit or delete</td></tr>
 <tr><td colspan=2><i>Position QC review</i></td></tr>
 <tr><td><b>1 / 2 / 3</b></td><td>Keep original / take correction / remove the segment</td></tr>
 <tr><td><b>0</b></td><td>Back to pending</td></tr>
@@ -741,6 +837,8 @@ class BlockAnnotatorWindow(QtWidgets.QMainWindow):
 <tr><td><b>K</b></td><td>DLC points on / off (yellow = low likelihood, blue = high)</td></tr>
 </table>
 <p>Arrow keys are not bound; use <b>[</b> / <b>]</b> for single steps.</p>
+<p>Every change is saved right away. A file from before this session is first copied to
+<b>_superseded_&lt;time&gt;_annotator</b> in the output folder.</p>
 """
         QtWidgets.QMessageBox.information(self, "Keyboard shortcuts", text)
 

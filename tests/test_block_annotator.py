@@ -121,7 +121,7 @@ def test_config_template_created(tmp_path):
     path = ensure_config_template(tmp_path)
     assert path.exists()
     cfg = load_config(None, tmp_path)
-    assert "saccade" in cfg.event_types
+    assert cfg.event_types == ["Screen strike", "Prey detection", "Prey capture", "Blink", "Noise"]
     assert cfg.default_range_half_width_ms == 100.0
 
 

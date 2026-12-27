@@ -78,6 +78,7 @@ def export_bundle(
         "events": [
             {
                 "event_id": r.event_id,
+                "source": r.source,
                 "event_type": r.event_type,
                 "timepoint_ms": r.timepoint_ms,
                 "block_path": str(r.block_path),

@@ -18,6 +18,16 @@ from eye_tracking_system_tools.annotation.shared.models import (
 SCHEMA_VERSION = 1
 
 
+def write_json(path: Path, payload: dict) -> None:
+    """Written beside the file and then swapped in, so a crash never leaves half a file."""
+    tmp = path.with_name(path.name + ".tmp")
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(payload, f, indent=2)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, path)
+
+
 def annotation_filename(session: BlockSession) -> str:
     date_part = f"{session.experiment_date}_" if session.experiment_date else ""
     return (
@@ -61,13 +71,7 @@ def save_annotations(
         "events": [e.to_dict() for e in events],
     }
     path.parent.mkdir(parents=True, exist_ok=True)
-    # Written beside the file and then swapped in, so a crash never leaves half a file.
-    tmp = path.with_name(path.name + ".tmp")
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(payload, f, indent=2)
-        f.flush()
-        os.fsync(f.fileno())
-    os.replace(tmp, path)
+    write_json(path, payload)
     return path
 
 
@@ -81,8 +85,8 @@ def load_annotations(output_folder: Path, session: BlockSession) -> list[Annotat
     return [AnnotationEvent.from_dict(e) for e in data.get("events", [])]
 
 
-class AnnotationStore:
-    """One block's annotation file in one output folder. Never overwrites work it has not kept.
+class KeptFile:
+    """One block's file in one output folder. Never overwrites work it has not kept.
 
     A file that was there before this session, or that something else changed since the last
     load or save, is first copied to ``_superseded_<time>_annotator/`` in the output folder.
@@ -96,19 +100,19 @@ class AnnotationStore:
 
     @property
     def path(self) -> Path:
-        return annotation_path(self.output_folder, self.session)
+        raise NotImplementedError
 
-    def load(self) -> list[AnnotationEvent]:
-        return load_annotations(self.output_folder, self.session)
+    def _write(self, content) -> None:
+        raise NotImplementedError
 
-    def save(self, events: list[AnnotationEvent]) -> Path:
+    def save(self, content) -> Path:
         if self.path.exists():
             current = self.path.read_bytes()
             if hashlib.sha256(current).hexdigest() != self._written:
                 self.last_backup = self._keep_copy(current)
-        path = save_annotations(self.output_folder, self.session, events)
-        self._written = hashlib.sha256(path.read_bytes()).hexdigest()
-        return path
+        self._write(content)
+        self._written = hashlib.sha256(self.path.read_bytes()).hexdigest()
+        return self.path
 
     def _keep_copy(self, content: bytes) -> Path:
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
@@ -118,3 +122,17 @@ class AnnotationStore:
         copy = folder / f"{self.path.stem}_before_{stamp}.json"
         copy.write_bytes(content)
         return copy
+
+
+class AnnotationStore(KeptFile):
+    """The block's annotated events."""
+
+    @property
+    def path(self) -> Path:
+        return annotation_path(self.output_folder, self.session)
+
+    def load(self) -> list[AnnotationEvent]:
+        return load_annotations(self.output_folder, self.session)
+
+    def _write(self, content: list[AnnotationEvent]) -> None:
+        save_annotations(self.output_folder, self.session, content)

@@ -101,33 +101,54 @@ Headless check (reads frames + builds QPixmap):
 python scripts/validate_block_annotator_load.py --block "D:\path\to\block_015" --output "D:\path\to\annotator_output"
 ```
 
-On first run (dialog mode), pick an **output folder** (required). If `annotator_config.yaml` is missing there, a template is created with default event types: `saccade`, `blink`, `noise`, `pupil event`. Then select a **block folder** containing `analysis/final_sync_df.csv`.
+On first run (dialog mode), pick an **output folder** (required). If `annotator_config.yaml` is missing there, a template is created with the default event types: `Screen strike`, `Prey detection`, `Prey capture`, `Blink`, `Noise`. A folder that already has a config keeps its own types (**Events → Edit event types → Use the defaults** switches). Then select a **block folder** containing `analysis/final_sync_df.csv`.
 
 ### Config (`annotator_config.yaml`)
 
 ```yaml
 event_types:
-  - saccade
-  - blink
-  - noise
-  - pupil event
+  - Screen strike
+  - Prey detection
+  - Prey capture
+  - Blink
+  - Noise
 default_range_half_width_ms: 100.0
 playback_fps: 60.0
 step_rows: 1
+suggestions: {}      # the limits set in Events → Suggestions; empty = the defaults
 ```
 
 ### Per-block output JSON
 
-Saved under the output folder as `{animal}_{date}_block_{num}_annotations.json` (date segment omitted when unknown). Schema version 1; each event has `timepoint_ms`, `start_ms`, `end_ms`, `range_half_width_ms`, frame IDs, and optional `note`.
+Saved under the output folder as `{animal}_{date}_block_{num}_annotations.json` (date segment omitted when unknown). Schema version 1; each event has `timepoint_ms`, `start_ms`, `end_ms`, `range_half_width_ms`, frame IDs, and optional `note`. `source` says who found it: `by hand`, or the detector whose suggestion you accepted; `detector` then holds what was suggested, the settings and the time of the decision. Files from before these fields load as marked by hand.
+
+Beside it, `{animal}_{date}_block_{num}_suggestions.json` keeps what you rejected and what still waits. Only accepted suggestions are events, so Event Explorer and the analysis never read an undecided one. The file is written at your first decision, not by looking.
 
 Every mark, edit, delete and undo is saved right away; the bottom right of the window says **Saved**, or **NOT SAVED** with the reason (for example, the drive is gone). A file from before this session, or one that something else changed meanwhile, is first copied to `_superseded_<time>_annotator/` in the output folder. Changing the output folder to one that already has annotations for the block shows those; it does not write over them. Moving an event's start or end also moves its video frames, which Event Explorer reads.
 
 ### Controls
 
-- Transport: play/pause, slider, step buttons; speed 0.25×–4× (slow motion advances every row; fast-forward may skip rows).
-- Keyboard: Space (play/pause), R (reverse play), `[` / `]` (step ±1 row), `{` / `}` (jump ±N rows), M (mark event), Ctrl+Z / Cmd+Z (undo). See **Help → Keyboard shortcuts** in the app.
-- Arena: dropdown selects one arena MP4; L/R panels support raw display flip (display only) or annotated ellipse overlay.
-- OE trace: stream dropdown (HS / ADC / AUX), downsample factor for overview plot, playhead synced to `ms_axis`.
+- **Videos:** the left eye on the left and the right eye on the right, above the arena. **Swap eyes** exchanges the two eyes on screen only; the data stay with their eye. Choose the arena camera above its video. Drag the lines between the parts to resize them.
+- **Eye plots:** sideways and up-down angle (`k_phi`, `k_theta`) and pupil diameter of both eyes around the current moment. The angles appear after the Kerr step; + is right and + is down in the unmirrored eye video; the plot titles follow the mirroring you see.
+- **View menu:** swap eyes, tracked pupil, eye plots and the time they cover, mirroring (the eye videos start mirrored up-down), largest video size, the Open Ephys trace, and **Back to the standard layout**. These choices and the layout are remembered for you, on your computer.
+- **Timeline:** lanes for your events, suggestions, trials and touches, lost pupil (each eye), head moves and the saccade rate. Click to jump, drag to scrub, scroll to zoom, scroll sideways to move along. A lane without data is left out, and the line below says why. The saccade rate is **uncorrected** (the present detector counts too many): use it to find busy stretches, not for numbers.
+- **Playing:** play forwards or backwards, step and jump buttons; speed 0.05×–4× (slow motion shows every row; fast-forward may skip rows).
+- **Marking keys:** 1 to 9 mark that event type at the current moment, M the chosen type; I / O set the start / end of the selected one; T and a number change its type; Ctrl+Z / Cmd+Z undoes the last change or decision.
+- **Moving keys:** Space (play/pause), R (backwards), Left / Right or `[` / `]` (one frame), Shift+Left / Right or `{` / `}` (jump), N / P (next / previous in the list), L (loop the selected one in slow motion). After typing in a field, press Enter to use the keys for the video again.
+- **Help → How to use** is a short manual, and **Help → Keyboard shortcuts** lists every key.
+
+### Suggestions
+
+The annotator reads the block in the background and suggests moments. A accepts the selected one, X rejects it, and both go on to the next.
+
+| Suggestion | Suggested as | Read from |
+|---|---|---|
+| Screen touch, hit or miss | Screen strike | `arena_videos/screen_touches.csv` |
+| First head move after a bug appears | Prey detection (a guess: the head also moves without a bug) | `arena_videos/trials_data.csv` and `imu/` |
+| Pupil lost | you choose, for example Blink or Noise, after A | `analysis/{left,right}_eye_data.csv` |
+| Other head moves | only if switched on | `imu/` |
+
+**Events → Suggestions** changes the limits and shows at once how many each gives. A decision stays when the limits change. Prey capture is never suggested. The detectors are in `annotation/block_annotator/detect.py`, without window code.
 
 ### Position QC review
 
@@ -136,12 +157,12 @@ Every mark, edit, delete and undo is saved right away; the bottom right of the w
 ### Tests
 
 ```bash
-pytest tests/test_block_annotator.py tests/test_block_annotator_safety.py tests/test_position_qc_review.py -q
+pytest tests/test_block_annotator.py tests/test_block_annotator_safety.py tests/test_block_annotator_window.py tests/test_block_annotator_review.py tests/test_position_qc_review.py -q
 ```
 
 ## Event Explorer GUI
 
-Second-stage PyQt6 app for browsing Block Annotator `*_annotations.json` events, inspecting time-aligned eye and EP traces (±ms window around `timepoint_ms = 0`), multi-trial averages, and NPZ export. **No video playback in v1.**
+Second-stage PyQt6 app for browsing Block Annotator `*_annotations.json` events, inspecting time-aligned eye and EP traces (±ms window around `timepoint_ms = 0`), multi-trial averages, and NPZ export. No video here: double-click an event (or **File → Open in Block Annotator**) to see it in Block Annotator, then **File → Read the annotation files again** to take in what you changed. The **Source** filter shows what was marked by hand or came from one detector.
 
 ### Install and launch
 
@@ -232,6 +253,7 @@ python scripts/validate_preprocessing_gui_load.py `
 src/eye_tracking_system_tools/
 ├── annotation/          # The GUIs: launcher.py (the front door, `pets`), shared/ (their common base),
 │                        # preprocessing_gui/, block_annotator/, event_explorer/
+├── ephys_analysis/      # Readers for arena events and the head sensor (Block Annotator's suggestions use them)
 ├── preprocessing/       # Data synchronization and preprocessing
 │   ├── block_synchronization.ipynb
 │   ├── data_verification.ipynb

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import yaml
@@ -16,12 +17,7 @@ def default_config_path(output_folder: Path) -> Path:
 
 
 def config_template_dict() -> dict:
-    return {
-        "event_types": ["saccade", "blink", "noise", "pupil event"],
-        "default_range_half_width_ms": 100.0,
-        "playback_fps": 60.0,
-        "step_rows": 1,
-    }
+    return AnnotatorConfig().to_dict()
 
 
 def ensure_config_template(output_folder: Path) -> Path:
@@ -51,5 +47,13 @@ def load_config(path: Path | None, output_folder: Path) -> AnnotatorConfig:
 def save_config(path: Path, config: AnnotatorConfig) -> None:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "w", encoding="utf-8") as f:
-        yaml.safe_dump(config.to_dict(), f, sort_keys=False)
+    data = {}
+    if path.exists():  # keep anything else that was written in the file
+        with open(path, encoding="utf-8") as f:
+            data = yaml.safe_load(f) or {}
+    data.update(config.to_dict())
+    # Written beside the file and then swapped in, so a crash never leaves half a file.
+    tmp = path.with_name(path.name + ".tmp")
+    with open(tmp, "w", encoding="utf-8") as f:
+        yaml.safe_dump(data, f, sort_keys=False)
+    os.replace(tmp, path)

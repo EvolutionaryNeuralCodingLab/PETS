@@ -11,7 +11,7 @@ import numpy as np
 import pandas as pd
 
 from eye_tracking_system_tools.annotation.shared.eye_csv_resolver import ColumnMap
-from eye_tracking_system_tools.annotation.shared.models import AnnotationEvent
+from eye_tracking_system_tools.annotation.shared.models import BY_HAND, AnnotationEvent
 
 EXPLORER_VERSION = "0.1.0"
 SESSION_SCHEMA_VERSION = 1
@@ -51,6 +51,7 @@ class EventRecord:
     annotation_path: Path
     block_path: Path
     block_status: BlockStatus = BlockStatus.NONE
+    source: str = BY_HAND  # or the detector whose suggestion was accepted
 
     @classmethod
     def from_annotation(
@@ -79,6 +80,7 @@ class EventRecord:
             note=event.note,
             annotation_path=Path(annotation_path),
             block_path=Path(block_path),
+            source=event.source,
         )
 
 

@@ -70,6 +70,16 @@ from eye_tracking_system_tools.annotation.event_explorer.source_dialog import (
 )
 
 
+def annotator_command(record: EventRecord, block_path: Path) -> list[str]:
+    """Block Annotator on the event's own annotation folder, at the event."""
+    return [
+        sys.executable, "-m", "eye_tracking_system_tools.annotation.block_annotator",
+        "--block", str(block_path),
+        "--output", str(record.annotation_path.parent),
+        "--event", record.event_id,
+    ]
+
+
 class FilterBar(QtWidgets.QWidget):
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
@@ -79,6 +89,8 @@ class FilterBar(QtWidgets.QWidget):
             QtWidgets.QAbstractItemView.SelectionMode.MultiSelection
         )
         self.event_types.setMaximumHeight(80)
+        self.source = QtWidgets.QComboBox()
+        self.source.setToolTip("Marked by hand, or accepted from this detector")
         self.animal = QtWidgets.QComboBox()
         self.animal.setEditable(True)
         self.block = QtWidgets.QComboBox()
@@ -97,6 +109,7 @@ class FilterBar(QtWidgets.QWidget):
         self.chk_re = QtWidgets.QCheckBox("Has R eye")
         self.chk_oe = QtWidgets.QCheckBox("Has OE")
         form.addRow("Event types", self.event_types)
+        form.addRow("Source", self.source)
         form.addRow("Animal", self.animal)
         form.addRow("Block", self.block)
         form.addRow("Date from", self.date_from)
@@ -114,6 +127,7 @@ class FilterBar(QtWidgets.QWidget):
         block = self.block.currentText().strip()
         proxy.set_filters(
             event_types=types if types else None,
+            sources={self.source.currentText()} if self.source.currentText() else None,
             animals={animal} if animal else None,
             blocks={block} if block else None,
             date_from=self.date_from.text().strip() or None,
@@ -171,12 +185,19 @@ class EventExplorerWindow(QtWidgets.QMainWindow):
         left.addWidget(self._add_btn)
 
         self._filter_bar = FilterBar()
-        self._filter_bar.hide()
-        left.addWidget(self._filter_bar)
-
         self._table = EventTableWidget()
-        self._table.hide()
-        left.addWidget(self._table, stretch=1)
+        filters = QtWidgets.QScrollArea()
+        filters.setWidget(self._filter_bar)
+        filters.setWidgetResizable(True)
+        filters.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
+        self._catalog_area = QtWidgets.QSplitter(QtCore.Qt.Orientation.Vertical)
+        self._catalog_area.addWidget(filters)
+        self._catalog_area.addWidget(self._table)
+        self._catalog_area.setStretchFactor(0, 0)
+        self._catalog_area.setStretchFactor(1, 1)
+        self._catalog_area.setSizes([220, 500])
+        self._catalog_area.hide()
+        left.addWidget(self._catalog_area, stretch=1)
 
         self._plot = PlotPanel()
         main_layout.addLayout(left, stretch=2)
@@ -191,7 +212,9 @@ class EventExplorerWindow(QtWidgets.QMainWindow):
         mb = self.menuBar()
         file_m = mb.addMenu("&File")
         file_m.addAction("Add sources…", self._add_sources)
+        file_m.addAction("Read the annotation files again", self._reload_annotations)
         file_m.addAction("Preview selection", self._preview_selection)
+        file_m.addAction("Open in Block Annotator", self._open_selected_in_annotator)
         file_m.addSeparator()
         file_m.addAction("Export selection…", self._export_selection)
         file_m.addSeparator()
@@ -210,6 +233,7 @@ class EventExplorerWindow(QtWidgets.QMainWindow):
     def _wire(self) -> None:
         self._add_btn.clicked.connect(self._add_sources)
         self._table.selection_changed.connect(self._on_selection_changed)
+        self._table.open_requested.connect(self._open_in_annotator)
         self._plot.preview_requested.connect(self._refresh_preview)
         self._plot._half_window.valueChanged.connect(
             lambda: (self._mark_dirty(), self._preview_selection())
@@ -236,6 +260,7 @@ class EventExplorerWindow(QtWidgets.QMainWindow):
 
         fb = self._filter_bar
         for w in (
+            fb.source,
             fb.animal,
             fb.block,
             fb.date_from,
@@ -260,13 +285,11 @@ class EventExplorerWindow(QtWidgets.QMainWindow):
     def _show_empty_state(self) -> None:
         self._empty_label.show()
         self._add_btn.show()
-        self._table.hide()
-        self._filter_bar.hide()
+        self._catalog_area.hide()
 
     def _show_catalog_ui(self) -> None:
         self._empty_label.hide()
-        self._table.show()
-        self._filter_bar.show()
+        self._catalog_area.show()
 
     def _mark_dirty(self) -> None:
         self._dirty = True
@@ -304,6 +327,9 @@ class EventExplorerWindow(QtWidgets.QMainWindow):
             fb.event_types.addItem(t)
         animals = sorted({r.animal_call for r in self._catalog})
         blocks = sorted({r.block_num for r in self._catalog})
+        fb.source.clear()
+        fb.source.addItem("")
+        fb.source.addItems(sorted({r.source for r in self._catalog}))
         fb.animal.clear()
         fb.animal.addItem("")
         fb.animal.addItems(animals)
@@ -319,6 +345,49 @@ class EventExplorerWindow(QtWidgets.QMainWindow):
         dlg = AddSourcesDialog(self)
         if dlg.exec() == dlg.DialogCode.Accepted:
             self._ingest_paths(dlg.discovered_paths)
+
+    def _reload_annotations(self) -> None:
+        """Take in what was changed in Block Annotator since the files were read."""
+        paths = [Path(p) for p in self._sources.get("json_paths", []) if Path(p).is_file()]
+        paths += [
+            p for p in discover_annotation_files(
+                scan_dirs=[Path(d) for d in self._sources.get("scan_dirs", [])])
+            if str(p) not in {str(q.resolve()) for q in paths}
+        ]
+        try:
+            self._catalog = build_catalog(paths)
+        except (OSError, ValueError, KeyError) as e:
+            QtWidgets.QMessageBox.warning(self, "Annotations", f"Could not read the files again:\n{e}")
+            return
+        self._refresh_catalog_ui()
+        self._load_log.info(f"Read again: {len(self._catalog)} events from {len(paths)} file(s)")
+        self._preview_selection()
+
+    def _open_selected_in_annotator(self) -> None:
+        records = self._table.selected_records()
+        if len(records) != 1:
+            QtWidgets.QMessageBox.information(
+                self, "Open in Block Annotator", "Tick one event, or double-click its row."
+            )
+            return
+        self._open_in_annotator(records[0])
+
+    def _open_in_annotator(self, record: EventRecord) -> None:
+        """Open the event's block there, at the event. It runs as a program of its own."""
+        block = self._block_mgr.resolve_block_path(record)
+        if not block.is_dir():
+            QtWidgets.QMessageBox.warning(
+                self, "Open in Block Annotator", f"The block folder is not there:\n{block}"
+            )
+            return
+        command = annotator_command(record, block)
+        started = QtCore.QProcess.startDetached(command[0], command[1:])
+        if not (started[0] if isinstance(started, tuple) else started):
+            QtWidgets.QMessageBox.warning(self, "Open in Block Annotator", "It could not be started.")
+            return
+        self.statusBar().showMessage(
+            "Opening Block Annotator. After changes there: File → Read the annotation files again.", 15000
+        )
 
     def _column_visibility_menu(self) -> None:
         header = self._table.table_view().horizontalHeader()

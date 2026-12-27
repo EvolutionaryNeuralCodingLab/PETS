@@ -347,9 +347,13 @@ class VideoPanel(QtWidgets.QWidget):
         *,
         min_width: int = 200,
         min_height: int = 150,
+        compact: bool = False,
         parent=None,
     ):
+        """``compact``: no margins and no frame number, and the video fills the space it has,
+        at the screen's full sharpness (Retina and other high-density screens)."""
         super().__init__(parent)
+        self._compact = bool(compact)
         self._reader = VideoReader(None)
         self._flip_h = False
         self._flip_v = False
@@ -359,7 +363,8 @@ class VideoPanel(QtWidgets.QWidget):
         self._saccade_active = False
         self._max_display_width = 0
         self._max_display_height = 0
-        self._no_upscale = True
+        self._no_upscale = not self._compact
+        self._pixel_ratio = 1.0
         self._fast_scale = False
         self._last_frame_idx: int | None = None
         self._extra_overlays: list = []
@@ -380,6 +385,11 @@ class VideoPanel(QtWidgets.QWidget):
         layout.addWidget(self._title)
         layout.addWidget(self._label, stretch=1)
         layout.addWidget(self._info)
+        if self._compact:
+            layout.setContentsMargins(0, 0, 0, 0)
+            layout.setSpacing(2)
+            self._title.setVisible(bool(title))
+            self._info.hide()
 
     def set_video(self, path: Path | str | None) -> None:
         self._reader.close()
@@ -422,12 +432,12 @@ class VideoPanel(QtWidgets.QWidget):
         max_width: int = 0,
         max_height: int = 0,
         *,
-        no_upscale: bool = True,
+        no_upscale: bool | None = None,
     ) -> None:
         """Cap display size in pixels (0 = no cap beyond label/splitter size)."""
         self._max_display_width = max(0, int(max_width))
         self._max_display_height = max(0, int(max_height))
-        self._no_upscale = bool(no_upscale)
+        self._no_upscale = not self._compact if no_upscale is None else bool(no_upscale)
         if self._last_frame_idx is not None:
             self.show_frame(self._last_frame_idx, self._info.text())
 
@@ -438,6 +448,7 @@ class VideoPanel(QtWidgets.QWidget):
             w = min(w, self._max_display_width)
         if self._max_display_height > 0:
             h = min(h, self._max_display_height)
+        w, h = int(w * self._pixel_ratio), int(h * self._pixel_ratio)
         if self._no_upscale:
             w = min(w, source_width)
             h = min(h, source_height)
@@ -512,13 +523,24 @@ class VideoPanel(QtWidgets.QWidget):
             self._label.setText(MISSING_TEXT)
             return
         pix = QtGui.QPixmap.fromImage(qimg)
+        pix.setDevicePixelRatio(self._pixel_ratio)
         self._label.setText("")
         self._label.setPixmap(pix)
 
     def show_frame(self, frame_idx: int | None, info: str = "") -> None:
+        self.set_frame(frame_idx)
+        self.display_image(self.render_frame(), info)
+
+    def set_frame(self, frame_idx: int | None) -> None:
+        """Choose the frame for ``render_frame`` (GUI thread)."""
         self._last_frame_idx = frame_idx
-        qimg = self.prepare_frame(frame_idx, fast_scale=self._fast_scale)
-        self.display_image(qimg, info)
+        if self._compact:
+            self._pixel_ratio = self.devicePixelRatioF()
+
+    def render_frame(self) -> QtGui.QImage | None:
+        """The chosen frame, ready for ``display_image``. May run in another thread while the GUI
+        thread waits for it."""
+        return self.prepare_frame(self._last_frame_idx, fast_scale=self._fast_scale)
 
     def resizeEvent(self, event):
         super().resizeEvent(event)

@@ -132,7 +132,7 @@ TOOLS: tuple[Tool, ...] = (
     Tool(
         "annotate",
         "Annotate",
-        "Watch a synced block frame by frame and mark events on it.",
+        "Watch a synced block frame by frame and mark events on it, by hand or from suggestions.",
         f"{_PKG}.block_annotator",
         _annotate_args,
         True,
@@ -140,7 +140,7 @@ TOOLS: tuple[Tool, ...] = (
     Tool(
         "explore",
         "Explore",
-        "Browse the events you marked, across blocks, with their traces and video.",
+        "Browse the events you marked, across blocks, with their traces.",
         f"{_PKG}.event_explorer",
         _explore_args,
         False,
@@ -154,7 +154,8 @@ Preprocess: turns a recorded block into data you can analyse. Its tabs go in \
 order: Sync, Verify, Kerr, Calibration, then Data Exploration, Saccades, \
 Behavior and Sync-free. Press F1 inside it for its manual.
 
-Annotate: plays a synced block frame by frame so you can mark events on it. \
+Annotate: plays a synced block frame by frame so you can mark events on it, \
+by hand or by reviewing suggestions. \
 It asks where to save your annotations.
 
 Explore: reads the annotations you saved and lets you browse the events across \

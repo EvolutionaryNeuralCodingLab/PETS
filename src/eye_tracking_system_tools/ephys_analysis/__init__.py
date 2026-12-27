@@ -20,4 +20,7 @@ Modules: ``blocks`` (paths), ``config``, ``events`` (saccades, arena trials and 
 rejection, PSTH, event rate), ``spectral`` (states, window spectra, bands), ``figures``,
 ``manifest``, ``run`` (the analyses). The procedure and every parameter's reason:
 ``docs/ephys_analysis.md``.
+
+On ``main`` only ``blocks``, ``events`` and ``imu`` are here so far, for Block Annotator's
+suggestions. The rest is on the working branch ``ephys_analysis`` until it graduates.
 """

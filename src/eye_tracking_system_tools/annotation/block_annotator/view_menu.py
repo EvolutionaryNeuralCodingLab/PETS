@@ -35,8 +35,8 @@ class ViewMenu(QtCore.QObject):
         )
         for side in SIDES:
             sub = menu.addMenu(f"Turn the {side} eye")
-            self._check(sub, f"{side}_flip_h", "Mirror sideways", True)
-            self._check(sub, f"{side}_flip_v", "Mirror up-down", False)
+            self._check(sub, f"{side}_flip_h", "Mirror sideways", False)
+            self._check(sub, f"{side}_flip_v", "Mirror up-down", True)
         widths = [("Fill the space", 0)] + [(f"{w} px", w) for w in VIDEO_WIDTHS[1:]]
         self._choice(menu, "eye_max_width", "Largest eye video", 0, widths)
         self._choice(menu, "arena_max_width", "Largest arena video", 0, widths)

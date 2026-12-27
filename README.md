@@ -129,8 +129,8 @@ Every mark, edit, delete and undo is saved right away; the bottom right of the w
 ### Controls
 
 - **Videos:** the left eye on the left and the right eye on the right, above the arena. **Swap eyes** exchanges the two eyes on screen only; the data stay with their eye. Choose the arena camera above its video. Drag the lines between the parts to resize them.
-- **Eye plots:** sideways and up-down angle (`k_phi`, `k_theta`) and pupil diameter of both eyes around the current moment. The angles appear after the Kerr step; + is right and + is down in the unmirrored eye video.
-- **View menu:** swap eyes, tracked pupil, eye plots and the time they cover, mirroring, largest video size, the Open Ephys trace, and **Back to the standard layout**. These choices and the layout are remembered for you, on your computer.
+- **Eye plots:** sideways and up-down angle (`k_phi`, `k_theta`) and pupil diameter of both eyes around the current moment. The angles appear after the Kerr step; + is right and + is down in the unmirrored eye video; the plot titles follow the mirroring you see.
+- **View menu:** swap eyes, tracked pupil, eye plots and the time they cover, mirroring (the eye videos start mirrored up-down), largest video size, the Open Ephys trace, and **Back to the standard layout**. These choices and the layout are remembered for you, on your computer.
 - **Timeline:** lanes for your events, suggestions, trials and touches, lost pupil (each eye), head moves and the saccade rate. Click to jump, drag to scrub, scroll to zoom, scroll sideways to move along. A lane without data is left out, and the line below says why. The saccade rate is **uncorrected** (the present detector counts too many): use it to find busy stretches, not for numbers.
 - **Playing:** play forwards or backwards, step and jump buttons; speed 0.05×–4× (slow motion shows every row; fast-forward may skip rows).
 - **Marking keys:** 1 to 9 mark that event type at the current moment, M the chosen type; I / O set the start / end of the selected one; T and a number change its type; Ctrl+Z / Cmd+Z undoes the last change or decision.

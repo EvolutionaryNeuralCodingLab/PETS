@@ -1538,8 +1538,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--out",
         type=Path,
-        default=repo / "development" / PLOT_ID,
-        help="Plot-bundle directory (default: development/Rev_3_Q6_nystagmus_like)",
+        default=repo / "development" / "paper_revisions" / PLOT_ID,
+        help="Plot-bundle directory (default: development/paper_revisions/Rev_3_Q6_nystagmus_like)",
     )
     parser.add_argument("--lookback-ms", type=float, default=LOOKBACK_MS)
     parser.add_argument("--post-window-ms", type=float, default=POST_WINDOW_MS)

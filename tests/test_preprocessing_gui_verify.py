@@ -204,14 +204,12 @@ def test_kerr_angles_span_dialog_builds(qapp_session):
     dialog.close()
 
 
-def test_eye_data_is_stale_detects_newer_final_sync(sample_block_path: Path, tmp_path: Path):
+def test_eye_data_is_stale_detects_newer_final_sync(sample_block_path: Path, tmp_path: Path, sample_block_ids):
     analysis = sample_block_path / "analysis"
     if not (analysis / "left_eye_data.csv").is_file():
         pytest.skip("Sample eye data not present.")
     block = BlockHandle(
-        animal_call="PV_106",
-        experiment_date="2025_09_04",
-        block_num="015",
+        **sample_block_ids,
         block_path=sample_block_path,
         path_to_animal_folder=sample_block_path.parents[2],
     )
@@ -221,7 +219,7 @@ def test_eye_data_is_stale_detects_newer_final_sync(sample_block_path: Path, tmp
     assert isinstance(eye_data_is_stale(block), bool)
 
 
-def test_verify_tab_writes_self_kerr_refs(sample_block_path, qapp_session, tmp_path):
+def test_verify_tab_writes_self_kerr_refs(sample_block_path, qapp_session, tmp_path, sample_block_ids):
     left_path = sample_block_path / "analysis" / "left_eye_data.csv"
     right_path = sample_block_path / "analysis" / "right_eye_data.csv"
     if not left_path.is_file() or not right_path.is_file():
@@ -231,9 +229,7 @@ def test_verify_tab_writes_self_kerr_refs(sample_block_path, qapp_session, tmp_p
     config = load_config(None, tmp_path)
     state = GuiState(output_folder=tmp_path)
     block = BlockHandle(
-        animal_call="PV_106",
-        experiment_date="2025_09_04",
-        block_num="015",
+        **sample_block_ids,
         block_path=sample_block_path,
         path_to_animal_folder=sample_block_path.parents[2],
     )

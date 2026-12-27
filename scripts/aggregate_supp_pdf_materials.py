@@ -538,11 +538,12 @@ def assemble_s12(s12: Path) -> str:
     move = (
         REPO
         / "development"
+        / "paper_revisions"
         / "movement_associated_nystagmus"
         / "double_steps_rev_verbatim"
         / "move_only"
     )
-    ds = REPO / "development" / "movement_associated_nystagmus" / "double_steps_rev_verbatim"
+    ds = REPO / "development" / "paper_revisions" / "movement_associated_nystagmus" / "double_steps_rev_verbatim"
     events_csv = ds / "metadata" / "large_saccades.csv"
     overall = move / "plots" / "back_and_forth_overall.pdf"
     if overall.is_file():
@@ -650,6 +651,7 @@ def build_s1_s3_s8(manifest: list[str]) -> None:
     lookup = (
         REPO
         / "development"
+        / "conicoid"
         / "kerr_relative_error"
         / "ellipse_angle_mapping_correct_diameter_08mm_distance_13mm.csv"
     )

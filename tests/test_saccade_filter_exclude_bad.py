@@ -13,8 +13,8 @@ from eye_tracking_system_tools.analysis.pipeline import (
     SaccadeFilter,
     apply_saccade_filter,
 )
-from eye_tracking_system_tools.analysis.saccade_viewer.artifacts import save_verification_tags
-from eye_tracking_system_tools.analysis.saccade_viewer.models import (
+from eye_tracking_system_tools.analysis.saccade_verification.tags import save_verification_tags
+from eye_tracking_system_tools.analysis.saccade_verification.models import (
     VerificationEvent,
     compute_event_id,
 )

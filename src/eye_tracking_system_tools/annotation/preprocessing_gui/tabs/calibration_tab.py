@@ -20,7 +20,7 @@ from eye_tracking_system_tools.annotation.preprocessing_gui.analysis_artifacts i
     CALIBRATION_ARTIFACT_PROFILE,
 )
 from eye_tracking_system_tools.annotation.preprocessing_gui.models import BlockHandle
-from eye_tracking_system_tools.annotation.preprocessing_gui.qt_roi_picker import (
+from eye_tracking_system_tools.annotation.shared.qt_roi_picker import (
     QtRoiPickerDialog,
 )
 from eye_tracking_system_tools.annotation.preprocessing_gui.tabs.base import BaseTab

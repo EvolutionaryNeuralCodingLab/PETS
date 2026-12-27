@@ -12,7 +12,7 @@ from eye_tracking_system_tools.annotation.preprocessing_gui.analysis_artifacts i
     BEHAVIOR_ARTIFACT_PROFILE,
 )
 from eye_tracking_system_tools.annotation.preprocessing_gui.models import BlockHandle
-from eye_tracking_system_tools.annotation.preprocessing_gui.pyqtgraph_helpers import (
+from eye_tracking_system_tools.annotation.shared.pyqtgraph_helpers import (
     BehaviorThresholdPlot,
 )
 from eye_tracking_system_tools.annotation.preprocessing_gui.tabs.base import BaseTab

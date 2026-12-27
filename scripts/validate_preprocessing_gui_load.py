@@ -65,6 +65,17 @@ def main() -> int:
 
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication(sys.argv)
 
+    # Headless: nobody can press OK, so print message boxes instead of waiting.
+    def _print_box(kind):
+        def _show(_parent, title, text, *args, **kwargs):
+            print(f"[{kind}] {title}: {text}")
+            return QtWidgets.QMessageBox.StandardButton.Ok
+        return _show
+
+    QtWidgets.QMessageBox.information = _print_box("info")
+    QtWidgets.QMessageBox.warning = _print_box("warning")
+    QtWidgets.QMessageBox.critical = _print_box("error")
+
     blocks = discover_blocks(args.experiment_path, args.animal, args.block)
     if not blocks:
         print(
@@ -198,7 +209,7 @@ def main() -> int:
                 from eye_tracking_system_tools.annotation.preprocessing_gui.manual_ttl_dialog import (
                     ManualTtlDialog,
                 )
-                from eye_tracking_system_tools.annotation.preprocessing_gui.qt_roi_picker import (
+                from eye_tracking_system_tools.annotation.shared.qt_roi_picker import (
                     QtRoiPickerDialog,
                 )
             except ImportError as e:
@@ -386,7 +397,7 @@ def main() -> int:
                 ok = False
             else:
                 print("[OK] Explore plot release-seek signals present.")
-            from eye_tracking_system_tools.annotation.preprocessing_gui.explore_video_panel import (
+            from eye_tracking_system_tools.annotation.shared.explore_video_panel import (
                 ExploreVideoPanel,
             )
 

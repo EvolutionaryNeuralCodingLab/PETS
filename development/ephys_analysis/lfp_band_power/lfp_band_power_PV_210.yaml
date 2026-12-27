@@ -1,0 +1,18 @@
+# LFP band power, preliminary pass (2026-12-21). Script: lfp_band_power.py beside this file.
+experiments_root: /Volumes/Data/Nimrod/experiments
+animal: PV_210
+blocks:
+  # day 3 is the only day with saccades detected; 012 has no saccade table, 014 is a bad block
+  "2026_12_03": ["013", "015", "016", "017", "018", "019"]
+n_channels: 32
+lfp_fs: 1000
+arena_camera: top
+
+band_power:
+  channels: [17, 18]          # 17 = the channel pick's choice on day 3; 18 for comparison
+  baseline_ms: [-2000, -1000] # Mark, Dec 9 (D1)
+
+band_power_v2:
+  channels: [17]
+  noise_channels: [25, 8]   # low correlation with the other channels, largest jump at saccade onset (channel table)
+  gap_ms: 1000              # the quiet 2 s must end at least 1 s before onset

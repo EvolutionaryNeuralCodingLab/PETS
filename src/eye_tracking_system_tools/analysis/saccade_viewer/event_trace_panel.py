@@ -8,7 +8,7 @@ import pyqtgraph as pg
 from PyQt6 import QtCore, QtWidgets
 
 from eye_tracking_system_tools.analysis.param_tune import prepare_traces
-from eye_tracking_system_tools.analysis.saccade_viewer.models import VerificationEvent
+from eye_tracking_system_tools.analysis.saccade_verification.models import VerificationEvent
 
 pg.setConfigOptions(antialias=True, background="w", foreground="k")
 

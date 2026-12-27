@@ -8,7 +8,8 @@ Kinds and their time signatures:
              folder is matched to EP by trial name, and its frame count must equal the EP TTL count.
 - ``arena``  PreyTouch block folder ``<YYYYMMDD>/blockN``: start from ``info.yaml`` start_time
              (dd/mm/YYYY HH:MM:SS), end from the last line of ``block.log``; ``notes`` often names the trial.
-- ``imu``    ``Recording_YY_MM_DD_HH_MM_SS.csv``: start from the name, length from the Unix Time column.
+- ``imu``    ``Recording_YY_MM_DD_HH_MM_SS.csv``, in the IMU folder or any subfolder (minus ``imu_skip``):
+             start from the name, length from the Unix Time column.
              ``Reference_Point_*`` and ``Full_Data_*`` files are listed as ``imu_other`` and never placed.
 """
 from __future__ import annotations
@@ -178,16 +179,31 @@ def _unix_first_last(path):
         return None, None
 
 
-def scan_imu(folder) -> list[Item]:
+def scan_imu(folder, skip=()) -> list[Item]:
+    """IMU files in ``folder`` and every subfolder below it, except subfolders named in ``skip``
+    (e.g. another animal's logs) and hidden ones. Files at the top come first; a later file with
+    the same name as one already seen is a copy, and is never placed."""
+    out, seen = [], {}
+    for d, subs, files in os.walk(folder):
+        subs[:] = sorted(s for s in subs if s not in skip and not s.startswith('.'))
+        out += _imu_items(d, files, seen, folder)
+    return out
+
+
+def _imu_items(d, files, seen, top):
     out = []
-    for name in sorted(os.listdir(folder)):
+    for name in sorted(files):
         m = IMU_NAME.match(name)
-        p = os.path.join(folder, name)
+        p = os.path.join(d, name)
         if not m or not os.path.isfile(p):
             continue
         start = dt.datetime.strptime(m['ts'], '%y_%m_%d_%H_%M_%S')
         it = Item('imu' if m['kind'] == 'Recording' else 'imu_other', name, p, start=start)
         out.append(it)
+        if name in seen:
+            it.problems.append(('stop', f'a copy of {os.path.relpath(seen[name], top)}'))
+            continue
+        seen[name] = p
         a, b = _unix_first_last(p)
         if a is None:
             it.problems.append(('note', 'no Unix Time rows'))

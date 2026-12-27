@@ -754,7 +754,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--registry", type=Path, default=repo / "configs" / "paper_blocks.yaml")
     parser.add_argument("--params", type=Path, default=repo / "configs" / "analysis_params.yaml")
-    parser.add_argument("--out", type=Path, default=repo / "development" / PLOT_ID)
+    parser.add_argument("--out", type=Path, default=repo / "development" / "paper_revisions" / PLOT_ID)
     parser.add_argument(
         "--cache-meta",
         type=Path,

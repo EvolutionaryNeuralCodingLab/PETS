@@ -13,9 +13,10 @@ Running again is safe and is how blocks are completed later:
 - everything not placed stays in Unsorted, with the reason.
 
 Destination: ``<animal_root>/<YYYY_MM_DD>/block_NNN/{oe_files/<session>, eye_videos/LE/<trial>,
-eye_videos/RE/<trial>, arena_videos, imu/<Recording_*.csv>}``.
+eye_videos/RE/<trial>, arena_videos, imu/<Recording_*.csv>, analysis}``.
 ``apply`` moves (renames, same drive only) and writes a log: one row per move,
-``[src, dst, [files, bytes] before, [files, bytes] after, ok]``.
+``[src, dst, [files, bytes] before, [files, bytes] after, ok]``. Every block it moved files into
+gets an empty ``analysis/`` folder if it has none, where the preprocessing steps write.
 """
 from __future__ import annotations
 
@@ -31,7 +32,7 @@ from .sources import Item
 
 REQUIRED = ('ep', 'left_eye', 'right_eye')
 DEFAULTS = {'eye_ttl_lines': {}, 'min_minutes': 2.0, 'match_window_s': [-5, 120], 'frame_tolerance': 0,
-            'log_dir': 'organize_logs', 'first_block': 1}
+            'log_dir': 'organize_logs', 'first_block': 1, 'imu_skip': []}
 SIDE = {'left_eye': 'LE', 'right_eye': 'RE'}
 
 
@@ -137,7 +138,12 @@ def plan(cfg, log=print) -> Plan:
         folder = rel if os.path.isabs(rel) else os.path.join(root, rel)
         if not os.path.isdir(folder):
             raise OrganizeError(f'unsorted folder for {kind} not found: {folder}')
-        found[kind] = sources.scan_ep(folder, lines) if kind == 'ep' else sources.SCANNERS[kind](folder)
+        if kind == 'ep':
+            found[kind] = sources.scan_ep(folder, lines)
+        elif kind == 'imu':
+            found[kind] = sources.scan_imu(folder, skip=tuple(cfg.get('imu_skip') or ()))
+        else:
+            found[kind] = sources.SCANNERS[kind](folder)
     imu_other = [i for i in found.get('imu', []) if i.kind == 'imu_other']
     found['imu'] = [i for i in found.get('imu', []) if i.kind == 'imu']
     existing = scan_existing(root, lines)
@@ -308,6 +314,14 @@ def report(P: Plan, root, out=print):
 
 
 # ----------------------------------------------------------------------------------------- apply
+def _block_dir(dst, animal_root):
+    """<animal_root>/<day>/block_NNN for a destination inside a block, else None."""
+    parts = os.path.relpath(dst, animal_root).split(os.sep)
+    if len(parts) >= 3 and parts[1].startswith('block_'):
+        return os.path.join(animal_root, parts[0], parts[1])
+    return None
+
+
 def apply(P: Plan, cfg, log=print) -> str:
     moves = P.moves()
     if not moves:
@@ -336,6 +350,14 @@ def apply(P: Plan, cfg, log=print) -> str:
         with open(path, 'w') as f:
             json.dump(done, f, indent=1)
         log(f"  {'ok ' if before == after else 'DIFFERENT'} {r.src} -> {r.dst}")
+    made = []
+    for b in sorted({_block_dir(r.dst, cfg['animal_root']) for r in moves} - {None}):
+        a = os.path.join(b, 'analysis')
+        if not os.path.isdir(a):
+            os.makedirs(a)
+            made.append(a)
+    if made:
+        log(f'  made {len(made)} analysis/ folder(s)')
     bad = [m for m in done if not m[4]]
     log(f'{len(done)} moves, {len(bad)} with a different size after; log: {path}')
     if bad:

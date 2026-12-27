@@ -1,0 +1,14 @@
+{
+  "right": {
+    "path": "/Users/nimi/Projects/PETS/development/eye_simulation/annotations/eye_geometry_right.json",
+    "axial_depth_fovea_to_lens_mm": 7.943254395094411,
+    "pupil_radius_mm": 1.4999999403953552,
+    "sclera_radius_mm": 5.94587229650976
+  },
+  "left": {
+    "path": "/Users/nimi/Projects/PETS/development/eye_simulation/annotations/eye_geometry_left.json",
+    "axial_depth_fovea_to_lens_mm": 7.816334868509786,
+    "pupil_radius_mm": 1.5000001192092896,
+    "sclera_radius_mm": 5.8987414813108625
+  }
+}

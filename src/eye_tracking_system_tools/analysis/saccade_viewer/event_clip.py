@@ -6,7 +6,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from eye_tracking_system_tools.analysis.saccade_viewer.models import VerificationEvent
+from eye_tracking_system_tools.analysis.saccade_verification.models import VerificationEvent
 
 
 @dataclass(frozen=True)

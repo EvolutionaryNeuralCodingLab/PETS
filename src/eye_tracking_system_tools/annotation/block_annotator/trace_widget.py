@@ -6,7 +6,7 @@ import numpy as np
 import pyqtgraph as pg
 from PyQt6 import QtWidgets
 
-from eye_tracking_system_tools.annotation.block_annotator.oe_streams import (
+from eye_tracking_system_tools.annotation.shared.oe_streams import (
     OEStream,
     list_oe_streams,
     load_overview_trace,

@@ -2,7 +2,7 @@
 Qt UI: mark eye ROIs on representative lizard / mouse / turtle blocks.
 
 Thin wrapper around
-:class:`~eye_tracking_system_tools.annotation.preprocessing_gui.qt_roi_picker.QtRoiPickerDialog`
+:class:`~eye_tracking_system_tools.annotation.shared.qt_roi_picker.QtRoiPickerDialog`
 (same picker as the preprocessing Calibration tab).
 """
 
@@ -27,7 +27,7 @@ from eye_tracking_system_tools.analysis.eye_size_on_sensor import (
 )
 from eye_tracking_system_tools.analysis.eye_trace_io import resolve_eye_csv
 from eye_tracking_system_tools.analysis.pixel_calibration import find_eye_videos, grab_frame
-from eye_tracking_system_tools.annotation.preprocessing_gui.qt_roi_picker import (
+from eye_tracking_system_tools.annotation.shared.qt_roi_picker import (
     QtRoiPickerDialog,
 )
 

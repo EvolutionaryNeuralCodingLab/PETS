@@ -8,7 +8,7 @@
 #   mouse            -> dedicated figures/jitter_mouse.pdf
 #
 # Edit by hand, or populate with the notebook browser:
-#   development/jitter_mount_pipeline.ipynb
+#   development/notebooks/jitter_mount_pipeline.ipynb
 blocks:
 - animal: PV_106
   block_path: /Volumes/Data-2/Nimrod/experiments/PV_106/2025_08_06/block_008

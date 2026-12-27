@@ -2,10 +2,7 @@
 
 from __future__ import annotations
 
-from pathlib import Path
-
 import numpy as np
-import pandas as pd
 import pytest
 
 from eye_tracking_system_tools.preprocessing.conicoid.angles import (
@@ -16,21 +13,12 @@ from eye_tracking_system_tools.preprocessing.conicoid.angles import (
     yaw_pitch_to_normals,
 )
 
-REPO = Path(__file__).resolve().parents[1]
-SIM_CSV = (
-    REPO
-    / "development"
-    / "kerr_relative_error"
-    / "ellipse_angle_mapping_correct_diameter_08mm_distance_13mm.csv"
-)
-
-
 @pytest.fixture(scope="module")
 def command_grid() -> tuple[np.ndarray, np.ndarray]:
-    if not SIM_CSV.is_file():
-        pytest.skip(f"synthetic table missing: {SIM_CSV}")
-    df = pd.read_csv(SIM_CSV)
-    return df["x_angle"].to_numpy(dtype=float), df["y_angle"].to_numpy(dtype=float)
+    """Command angles on the simulation's lattice: 1 degree steps, -60 to 60."""
+    deg = np.arange(-60.0, 61.0)
+    x, y = np.meshgrid(deg, deg)
+    return x.ravel(), y.ravel()
 
 
 def test_straight_ahead_is_minus_z():
@@ -58,11 +46,11 @@ def test_kerr_pair_roundtrip(command_grid):
 
 
 def test_pair_subtraction_is_not_the_gaze_error(command_grid):
-    """The old score subtracted Kerr's chart from command angles: ~4.94° median."""
+    """The old score subtracted Kerr's chart from command angles: ~5.0° median."""
     x, y = command_grid
     phi, theta = gazes_to_kerr_angles(yaw_pitch_to_normals(x, y))
     old = np.hypot(phi - x, theta - y)
-    assert np.nanmedian(old) == pytest.approx(4.94, abs=0.01)
+    assert np.nanmedian(old) == pytest.approx(5.0, abs=0.01)
 
 
 def test_angle_between_known_rotation():

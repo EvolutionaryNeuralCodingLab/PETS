@@ -22,7 +22,7 @@ def qapp_session():
 
 def _make_batch(tmp_path: Path):
     from eye_tracking_system_tools.analysis.block_registry import BlockSpec
-    from eye_tracking_system_tools.analysis.saccade_viewer.models import normalize_event_batch
+    from eye_tracking_system_tools.analysis.saccade_verification.models import normalize_event_batch
 
     bp1 = tmp_path / "block_012"
     bp2 = tmp_path / "block_013"
@@ -71,7 +71,7 @@ def test_viewer_tag_updates_status(qapp_session, tmp_path: Path, monkeypatch):
 
     def fake_save(block_path, events, **kwargs):
         saved.append((block_path, list(events)))
-        from eye_tracking_system_tools.analysis.saccade_viewer.artifacts import tags_path
+        from eye_tracking_system_tools.analysis.saccade_verification.tags import tags_path
 
         path = tags_path(block_path)
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -100,7 +100,7 @@ def test_viewer_pairing_and_comment(qapp_session, tmp_path: Path, monkeypatch):
 
     def fake_save(block_path, events, **kwargs):
         saved.append(list(events))
-        from eye_tracking_system_tools.analysis.saccade_viewer.artifacts import tags_path
+        from eye_tracking_system_tools.analysis.saccade_verification.tags import tags_path
 
         path = tags_path(block_path)
         path.parent.mkdir(parents=True, exist_ok=True)

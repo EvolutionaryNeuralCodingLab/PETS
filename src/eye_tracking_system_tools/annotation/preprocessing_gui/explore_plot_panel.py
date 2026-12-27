@@ -5,7 +5,7 @@ from __future__ import annotations
 import pyqtgraph as pg
 from PyQt6 import QtCore, QtWidgets
 
-from eye_tracking_system_tools.annotation.block_annotator.oe_streams import OEStream
+from eye_tracking_system_tools.annotation.shared.oe_streams import OEStream
 from eye_tracking_system_tools.annotation.preprocessing_gui.explore_series import (
     COLOR_LEFT,
     COLOR_RIGHT,

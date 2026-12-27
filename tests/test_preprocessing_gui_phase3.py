@@ -14,7 +14,7 @@ from eye_tracking_system_tools.annotation.preprocessing_gui.manual_ttl_dialog im
     build_manual_ttl_payload,
     compute_arena_window,
 )
-from eye_tracking_system_tools.annotation.preprocessing_gui.qt_roi_picker import (
+from eye_tracking_system_tools.annotation.shared.qt_roi_picker import (
     QtRoiPickerDialog,
     jitter_report_needs_computation,
     normalize_correlation_roi,

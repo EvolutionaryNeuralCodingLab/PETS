@@ -1,5 +1,8 @@
 """Conicoid (Safaee-Rad / Swirski / Dierkes) eye-vector estimation from 2D ellipses.
 
+**Experimental.** Accurate on simulated eyes (``physical_eye_simulation``), not
+yet validated on real recordings. Kerr is the default gaze method.
+
 This package is a Python port of the **non-iterative initialisation** in
 Świrski & Dodgson 2013 (C++: https://github.com/LeszekSwirski/singleeyefitter),
 which itself implements Safaee-Rad et al. 1992 circular unprojection.
@@ -7,11 +10,12 @@ which itself implements Safaee-Rad et al. 1992 circular unprojection.
 Pipeline seam: after ``BlockSync.read_dlc_data`` / ``create_eye_data`` have
 produced fitted ellipses (``center_x``, ``center_y``, ``major_ax``,
 ``minor_ax``, ``phi``). Kerr remains the production angle method
-(``k_phi`` / ``k_theta``); this package writes parallel ``c_phi`` / ``c_theta``.
+(``k_phi`` / ``k_theta``); this package returns parallel ``c_phi`` / ``c_theta``.
 
-Image refine lives in ``refine.py`` (sidecar ``*_refined_*.csv``). Sphere
-centre can use Swirski 2D projected-line intersection or Dierkes 2019 3D
-line intersection. Refraction maps are optional (``refraction.py``).
+Sphere centre can use Swirski 2D projected-line intersection or Dierkes 2019 3D
+line intersection (provisional). Adjusting the ellipses before the fit (image
+refine, rotation search) and cornea refraction maps are work in progress and
+are not part of this core.
 """
 
 from __future__ import annotations
@@ -74,7 +78,8 @@ def fit_eye_and_gaze(
     Returns ``(out_df, fit)``. ``out_df`` is indexed like ``ellipse_df`` and
     contains ``c_phi``, ``c_theta``, ``c_nx/y/z``, and repeated sphere
     centre/radius. Invalid rows stay NaN. ``refraction_maps`` is a
-    :class:`RefractionMaps` instance, an npz path, or ``None`` (off).
+    :class:`RefractionMaps` instance, an npz path, or ``None`` (off); it needs the
+    work-in-progress ``refraction`` module.
     """
     if ellipse_df is None or ellipse_df.empty:
         raise ValueError("ellipse_df is empty")
@@ -131,7 +136,13 @@ def fit_eye_and_gaze(
         sphere_method=sphere_method,
     )
     if refraction_maps is not None:
-        from .refraction import apply_refraction_to_fit, load_refraction_maps
+        try:
+            from .refraction import apply_refraction_to_fit, load_refraction_maps
+        except ModuleNotFoundError as exc:
+            raise NotImplementedError(
+                "refraction_maps needs conicoid/refraction.py, which is work in "
+                "progress and not part of this version of PETS"
+            ) from exc
 
         maps = (
             load_refraction_maps(refraction_maps)

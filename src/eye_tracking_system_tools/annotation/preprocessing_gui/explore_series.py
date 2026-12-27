@@ -15,13 +15,13 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from eye_tracking_system_tools.annotation.block_annotator.models import compute_ms_axis
-from eye_tracking_system_tools.annotation.block_annotator.oe_streams import (
+from eye_tracking_system_tools.annotation.shared.models import compute_ms_axis
+from eye_tracking_system_tools.annotation.shared.oe_streams import (
     OEStream,
     list_oe_streams,
     load_overview_trace,
 )
-from eye_tracking_system_tools.annotation.event_explorer.eye_csv_resolver import (
+from eye_tracking_system_tools.annotation.shared.eye_csv_resolver import (
     detect_pupil_column,
     load_eye_dataframe,
     pupil_values,

@@ -128,9 +128,13 @@ def test_eye_tracking_analysis_populates_fit_report() -> None:
 def test_lsq_ellipse_rejects_complex_eigendecomposition() -> None:
     """Point sets whose eigendecomposition is complex must not yield complex params.
 
-    For this cloud, ``np.linalg.eig`` returns one real + one complex-conjugate
-    pair. The real eigenvector fails ``4ac - b^2 > 0``; the old code accepted a
-    complex eigenvector and returned complex ellipse parameters.
+    On some LAPACK builds (where this test was written), ``np.linalg.eig``
+    returns one real + one complex-conjugate pair for this cloud; the real
+    eigenvector fails ``4ac - b^2 > 0`` and the fit must raise. The old code
+    accepted the complex eigenvector and returned complex ellipse parameters.
+    Other builds (macOS arm64, numpy 2.2) return three real eigenvectors, one
+    of which is a valid thin ellipse. Either outcome is fine; complex
+    parameters are not.
     """
     X = np.array(
         [
@@ -148,8 +152,16 @@ def test_lsq_ellipse_rejects_complex_eigendecomposition() -> None:
             [416.0009110505036, 521.508699566414],
         ]
     )
-    with pytest.raises(ValueError, match="ellipse constraint"):
-        LsqEllipse().fit(X)
+    try:
+        fitted = LsqEllipse().fit(X)
+    except ValueError as exc:
+        assert "ellipse constraint" in str(exc) or "No real eigenvector" in str(exc)
+    else:
+        assert not np.iscomplexobj(fitted.coef_)
+        a, b, c = fitted.coef_.ravel()[:3]
+        assert 4 * a * c - b**2 > 0
+        center, width, height, phi = fitted.as_parameters()
+        assert all(np.isrealobj(v) for v in (*center, width, height, phi))
 
     # Well-conditioned ellipses still fit and stay real float64.
     t = np.linspace(0, 2 * np.pi, 20, endpoint=False)

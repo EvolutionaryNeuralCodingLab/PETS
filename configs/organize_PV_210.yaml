@@ -8,7 +8,8 @@ organize:
     left_eye: Unsorted/RPI_53    # left eye camera, one folder per trial
     right_eye: Unsorted/RPI_54   # right eye camera
     arena: Unsorted/PreyTouch_Arena   # <YYYYMMDD>/blockN
-    imu: Unsorted/IMU            # Recording_YY_MM_DD_HH_MM_SS.csv
+    imu: Unsorted/IMU            # Recording_YY_MM_DD_HH_MM_SS.csv, here or in any subfolder
+  imu_skip: [PV252]              # IMU subfolders that belong to another animal
   eye_ttl_lines: {left_eye: 8, right_eye: 7}   # OE TTL lines whose rising edges count eye frames
   min_minutes: 2                 # shorter EP sessions are tests
   match_window_s: [-5, 120]      # arena / IMU must start this close to the EP start

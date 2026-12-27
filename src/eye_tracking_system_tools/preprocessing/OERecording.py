@@ -1003,6 +1003,40 @@ class OERecording:
                              f'(available: {available}).')
         return channels
 
+    def _complete_tail_record(self, path: Path, n_full: int, rec_dtype: np.dtype,
+                              repress_output: bool = False) -> Optional[np.ndarray]:
+        """
+        Samples of a last record whose trailing bytes are missing, when its data is complete.
+
+        A file can end a few bytes before its last record boundary, inside the record marker
+        that follows the samples. The samples themselves are all there, so they are kept
+        (ported from 03ae57c, Sep 2026). A file that ends inside the samples returns None:
+        that record is not read, and its samples come back as 0 and are reported.
+        """
+        remainder = (path.stat().st_size - self.headerSizeByte) - n_full * rec_dtype.itemsize
+        data_dtype, data_offset = rec_dtype.fields['data'][:2]
+        data_end = data_offset + data_dtype.itemsize
+        if remainder <= 0:
+            return None
+        if remainder < data_end:
+            if not repress_output:
+                print(f'{path.name} ends inside the samples of its last record: that record is not read and '
+                      f'its samples are 0 (about {self.dataSamplesPerRecord * self._as_scalar(self.sample_ms):.0f} ms).\n'
+                      f'  Head-movement and behavior labels at the end of this recording are not trustworthy.\n'
+                      f'  Eye and arena TTL synchronization (parsed events, final_sync_df) does not come from '
+                      f'this read and is unchanged.')
+            return None
+        spr = int(np.prod(data_dtype.shape))
+        tail = np.fromfile(path, dtype=data_dtype.base, count=spr,
+                           offset=self.headerSizeByte + n_full * rec_dtype.itemsize + data_offset)
+        if not repress_output:
+            print(f'{path.name} ends {rec_dtype.itemsize - remainder} byte(s) before its last record '
+                  f'boundary, after the samples: the {spr} samples of that record were kept.\n'
+                  f'  Sample times are unchanged, so head-movement and behavior timing can be used.\n'
+                  f'  Eye and arena TTL synchronization (parsed events, final_sync_df) does not come from '
+                  f'this read and is unchanged.')
+        return tail.astype(np.int16)
+
     def _read_windows(self, file_paths: List[Path], start_samples: np.ndarray, n_samples: int,
                       repress_output: bool = False) -> np.ndarray:
         """
@@ -1034,18 +1068,24 @@ class OERecording:
 
         for f_i, path in enumerate(file_paths):
             n_rec_file = (path.stat().st_size - self.headerSizeByte) // rec_dtype.itemsize
-            valid = held & (rec_idx < n_rec_file)
-            records = np.memmap(path, dtype=rec_dtype, mode='r', offset=self.headerSizeByte,
-                                shape=(n_rec_file,))
+            tail = self._complete_tail_record(path, n_rec_file, rec_dtype, repress_output)
+            n_avail = n_rec_file + (tail is not None)
+            valid = held & (rec_idx < n_avail)
+            records = (np.memmap(path, dtype=rec_dtype, mode='r', offset=self.headerSizeByte,
+                                 shape=(n_rec_file,)) if n_rec_file > 0 else None)
             try:
-                samples = records['data']                                          # [n_rec_file, spr] view
                 for w in range(n_windows):
                     v = valid[w]
                     if not v.any():
                         continue
                     k = rec_idx[w, v]
                     k_lo, k_hi = int(k[0]), int(k[-1])                             # k is sorted within a window
-                    block = np.asarray(samples[k_lo:k_hi + 1])                     # one contiguous read
+                    if records is not None and k_lo < n_rec_file:              # one contiguous read
+                        block = np.asarray(records['data'][k_lo:min(k_hi, n_rec_file - 1) + 1])
+                    else:
+                        block = np.zeros((0, spr), dtype=np.int16)
+                    if k_hi == n_rec_file:                                     # the kept tail record
+                        block = np.vstack([block, tail[np.newaxis, :]])
                     out[f_i, w, v] = block[k - k_lo, offset[w, v]]
             finally:
                 del records

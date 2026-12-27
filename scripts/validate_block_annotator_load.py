@@ -9,17 +9,17 @@ from pathlib import Path
 
 from PyQt6.QtWidgets import QApplication
 
-from eye_tracking_system_tools.annotation.block_annotator.block_loader import (
+from eye_tracking_system_tools.annotation.shared.block_loader import (
     load_block_session,
 )
 from eye_tracking_system_tools.annotation.block_annotator.config_io import (
     ensure_config_template,
     load_config,
 )
-from eye_tracking_system_tools.annotation.block_annotator.models import (
+from eye_tracking_system_tools.annotation.shared.models import (
     first_timeline_index_with_frame,
 )
-from eye_tracking_system_tools.annotation.block_annotator.video_widget import (
+from eye_tracking_system_tools.annotation.shared.video_widget import (
     VideoReader,
     numpy_rgb_to_qpixmap,
 )

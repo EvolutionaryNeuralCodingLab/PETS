@@ -159,16 +159,15 @@ def test_resolve_syncfree_working_csv_prefers_draft(sample_block, syncfree_test_
 
 
 def test_syncfree_tab_loads_verifiers_from_draft(
-    sample_block_path: Path, qapp_session, tmp_path: Path
+    sample_block_path: Path, qapp_session, tmp_path: Path,
+    sample_block_ids,
 ):
     ensure_config_template(tmp_path)
     config = load_config(None, tmp_path)
     config.syncfree_artifact_tag = TEST_TAG
     state = GuiState(output_folder=tmp_path)
     block = BlockHandle(
-        animal_call="PV_106",
-        experiment_date="2025_09_04",
-        block_num="015",
+        **sample_block_ids,
         block_path=sample_block_path,
         path_to_animal_folder=sample_block_path.parents[2],
     )
@@ -188,11 +187,9 @@ def test_syncfree_tab_loads_verifiers_from_draft(
     _cleanup_syncfree_artifacts(blocksync, TEST_TAG)
 
 
-def test_syncfree_mapped_is_stale_false_when_missing(sample_block_path: Path):
+def test_syncfree_mapped_is_stale_false_when_missing(sample_block_path: Path, sample_block_ids):
     block = BlockHandle(
-        animal_call="PV_106",
-        experiment_date="2025_09_04",
-        block_num="015",
+        **sample_block_ids,
         block_path=sample_block_path,
         path_to_animal_folder=sample_block_path.parents[2],
     )

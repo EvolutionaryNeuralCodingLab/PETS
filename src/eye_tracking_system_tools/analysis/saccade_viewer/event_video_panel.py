@@ -6,7 +6,7 @@ import numpy as np
 import pandas as pd
 from PyQt6 import QtCore, QtWidgets
 
-from eye_tracking_system_tools.annotation.preprocessing_gui.explore_video_panel import (
+from eye_tracking_system_tools.annotation.shared.explore_video_panel import (
     ExploreVideoPanel,
 )
 from eye_tracking_system_tools.analysis.saccade_viewer.event_clip import (
@@ -15,7 +15,7 @@ from eye_tracking_system_tools.analysis.saccade_viewer.event_clip import (
     clamp_index,
     ms_to_index,
 )
-from eye_tracking_system_tools.analysis.saccade_viewer.models import VerificationEvent
+from eye_tracking_system_tools.analysis.saccade_verification.models import VerificationEvent
 
 
 class EventVideoPanel(QtWidgets.QWidget):

@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
-from eye_tracking_system_tools.analysis.pipeline import (
+from eye_tracking_system_tools.analysis.figure_exports import (
     run_from_event_pickle,
     run_from_registry,
 )

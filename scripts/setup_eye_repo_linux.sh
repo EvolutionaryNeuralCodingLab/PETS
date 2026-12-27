@@ -35,5 +35,6 @@ print('OK:', cv2.__version__, QtCore.QT_VERSION_STR)
 echo ""
 echo "Launch examples:"
 echo "  conda activate eye_repo_linux"
+echo "  pets                 (the front door: Preprocess, Annotate, Explore)"
 echo "  python -m eye_tracking_system_tools.annotation.block_annotator"
 echo "  python -m eye_tracking_system_tools.annotation.preprocessing_gui"

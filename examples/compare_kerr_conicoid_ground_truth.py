@@ -63,6 +63,7 @@ from eye_tracking_system_tools.preprocessing.conicoid import (  # noqa: E402
 DEFAULT_CSV = (
     REPO
     / "development"
+    / "conicoid"
     / "kerr_relative_error"
     / "ellipse_angle_mapping_correct_diameter_08mm_distance_13mm.csv"
 )

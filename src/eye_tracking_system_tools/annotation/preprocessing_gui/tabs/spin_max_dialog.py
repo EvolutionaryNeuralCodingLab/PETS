@@ -10,7 +10,7 @@ from PyQt6 import QtCore, QtGui, QtWidgets
 
 import cv2
 
-from eye_tracking_system_tools.annotation.block_annotator.video_widget import (
+from eye_tracking_system_tools.annotation.shared.video_widget import (
     numpy_rgb_to_qpixmap,
 )
 from eye_tracking_system_tools.preprocessing.conicoid.spin_max import (

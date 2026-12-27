@@ -1,6 +1,6 @@
 """Figures 3e (quiet vs active pupil histogram) and 3f (per-animal z-scored diff).
 
-Ports ``development/old_pipelines_for_ref/pupil_diameter_state_clean.ipynb``
+Ports ``development/build_records/old_pipelines_for_ref/pupil_diameter_state_clean.ipynb``
 (``plot_combined_eye_probability_histograms`` /
 ``compare_animals_difference_histogram_zscore_colored``) onto the
 ``EventTables`` / ``BlockBundle`` pipeline, following the pattern of

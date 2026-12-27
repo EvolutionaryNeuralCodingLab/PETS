@@ -36,6 +36,7 @@ from eye_tracking_system_tools.analysis.figures_3d_isi import (
     export_epoch_durations,
 )
 from eye_tracking_system_tools.analysis.figures_3a_3c_vignettes import export_figure_3c
+from eye_tracking_system_tools.analysis.figures_3e_3f_pupil import aggregate_pupil_mm_by_state
 from eye_tracking_system_tools.analysis.pixel_calibration import write_pixel_size
 from eye_tracking_system_tools.analysis.species_traces import (
     pick_trace_window,
@@ -123,11 +124,18 @@ def _tables(
     )
 
 
-def test_figure_2f_yaml_matches_published_caption():
+def test_figure_2f_yaml_matches_analysis_decisions():
+    """Fig 2F config as decided (2026-12-16).
+
+    PV_62 is excluded (head-movement labels unreliable) and PV_57 is excluded
+    (no lizMov.mat on its paper blocks, so head_movement is NaN). The published
+    panel came from a frozen pickle without animal IDs, so it does not decide
+    this list; the config does.
+    """
     cfg = load_params_yaml(REPO / "configs" / "analysis_params.yaml")["figure_2f"]
     assert str(cfg["event_mode"]).lower() == "all"
     assert cfg["require_head_stationary"] is True
-    assert list(cfg["exclude_animals"]) == []
+    assert sorted(cfg["exclude_animals"]) == ["PV_57", "PV_62"]
     assert str(cfg["sample_mode"]) == "contra_window"
     assert float(cfg["contra_sample_ms"]) == 51.0
     assert cfg.get("also_export_s3") is False

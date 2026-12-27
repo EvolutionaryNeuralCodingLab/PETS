@@ -79,7 +79,7 @@ YIELD_REGISTRY_HEADER = """# Data yield report registry.
 #   turtle           -> dedicated *_turtle.pdf
 #
 # Edit by hand, or populate with:
-#   development/data_yield_report_tool.ipynb
+#   development/notebooks/data_yield_report_tool.ipynb
 """
 
 BUNDLE_VERSION = 1

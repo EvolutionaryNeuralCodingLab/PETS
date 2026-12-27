@@ -6,7 +6,7 @@ Status: draft for Nimrod's review. Nothing here is committed yet.
 
 | Piece | Now | What it does |
 |---|---|---|
-| `oe_to_kilosort_bin.py` | `development/server_batch/` (untracked) | Open Ephys legacy `.continuous` -> Kilosort binary (raw int16, interleaved CH1..CH32). Identical to the old MATLAB `ch1_32.bin` (checked on PV_106). Places records by timestamp, drops the late all-zero last record, optional LED-edge bridging, `.json` with `first_timestamp` |
+| `oe_to_kilosort_bin.py` | `development/ephys_analysis/server_batch/` (untracked) | Open Ephys legacy `.continuous` -> Kilosort binary (raw int16, interleaved CH1..CH32). Identical to the old MATLAB `ch1_32.bin` (checked on PV_106). Places records by timestamp, drops the late all-zero last record, optional LED-edge bridging, `.json` with `first_timestamp` |
 | `run_kilosort4.py` | same | Kilosort 4.1.0 with the GUI backup of 2025-12-28 + `--set` changes; writes `run_settings.json` |
 | `mark_artifacts.py` | same | LED (TTL) stretches + whole-probe jolts -> `artifact_intervals.tsv`, `spikes_in_artifact.npy`, `artifact_by_unit.tsv` |
 | `ks_pipeline.py` | same | per-block batch: convert -> sort -> mark -> README -> copy into `Record Node/spikeSorting/` |
@@ -65,7 +65,7 @@ tests/
 
 Constraints:
 - The ephys modules import only numpy/scipy (and kilosort inside `kilosort_run`), so they run in the server's Kilosort env without the rest of PETS. On the server PETS would be installed into that env with `pip install --no-deps -e <checkout>` (a server checkout of PETS; that install is a server write, on your yes).
-- `development/server_batch/*.py` of today stay as thin wrappers (or are removed) once the package works, so nothing that ran today breaks.
+- `development/ephys_analysis/server_batch/*.py` of today stay as thin wrappers (or are removed) once the package works, so nothing that ran today breaks.
 
 ## Workflow helper (one command per stage)
 
@@ -131,10 +131,10 @@ Today the day-3 mapping relied on your notebook (PreyTouch block = trial number 
 ## Order of work
 
 1. (now, waiting for the lab drive and SSH) copy `spikeSorting_day` to `~/phy_work`; verify and list the server scratch; clear on your yes.
-2. Move today's scripts into `src/.../ephys/` + presets + probes + tests; keep wrappers in `development/server_batch/`. You read the diff.
+2. Move today's scripts into `src/.../ephys/` + presets + probes + tests; keep wrappers in `development/ephys_analysis/server_batch/`. You read the diff.
 3. Write `docs/ephys_spike_sorting.md` (procedure, decisions, evidence, Phy setup, curation guide, split).
 4. Look at the RPI and PreyTouch folders on the lab drive, then write the organizer + its tests; dry-run it on PV_210's already-sorted blocks: it must reproduce today's mapping (a free test).
-5. You review; then commit to `saccade_lfp_gui` (only these files: the other untracked files in `development/server_batch/` belong to other work). Push when you say.
+5. You review; then commit to `saccade_lfp_gui` (only these files: the other untracked files in `development/ephys_analysis/server_batch/` belong to other work). Push when you say.
 6. Channels: update `channels/data-analysis/data/where.md` (spike-sorting locations, day sort, Phy, the Kilosort env) and, if you want, a moment for today.
 
 ## Decisions (Nimrod, 2026-12-06)

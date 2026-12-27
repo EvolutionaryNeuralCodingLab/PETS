@@ -20,7 +20,7 @@ from eye_tracking_system_tools.annotation.preprocessing_gui.tabs.kerr_tab import
 )
 
 
-def test_kerr_tab_produces_csvs(sample_block_path, qapp_session, tmp_path):
+def test_kerr_tab_produces_csvs(sample_block_path, qapp_session, tmp_path, sample_block_ids):
     analysis = sample_block_path / "analysis"
     if not (analysis / "left_eye_data.csv").is_file():
         pytest.skip("Sample eye data not present.")
@@ -31,9 +31,7 @@ def test_kerr_tab_produces_csvs(sample_block_path, qapp_session, tmp_path):
     config = load_config(None, tmp_path)
     state = GuiState(output_folder=tmp_path)
     block = BlockHandle(
-        animal_call="PV_106",
-        experiment_date="2025_09_04",
-        block_num="015",
+        **sample_block_ids,
         block_path=sample_block_path,
         path_to_animal_folder=sample_block_path.parents[2],
     )

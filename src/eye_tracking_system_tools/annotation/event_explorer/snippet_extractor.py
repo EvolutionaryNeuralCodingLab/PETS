@@ -5,11 +5,11 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
-from eye_tracking_system_tools.annotation.block_annotator.oe_streams import (
+from eye_tracking_system_tools.annotation.shared.oe_streams import (
     OEStream,
     _fetch_window,
 )
-from eye_tracking_system_tools.annotation.event_explorer.eye_csv_resolver import (
+from eye_tracking_system_tools.annotation.shared.eye_csv_resolver import (
     frame_column_name,
     pupil_values,
 )

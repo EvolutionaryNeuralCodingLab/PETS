@@ -2,9 +2,15 @@
 
 The ``sample_block`` fixture provides a ready-to-use :class:`BlockSync`
 instance pointing at the reference sample block on the developer's machine
-(``D:\\sample_data_for_eye_repo\\PV_106\\2025_09_04\\block_015``). Tests that
-need it should request it; on machines without the sample data they will be
-skipped automatically so CI does not break.
+(by default ``D:\\sample_data_for_eye_repo\\PV_106\\2025_09_04\\block_015``).
+Set ``PETS_SAMPLE_BLOCK`` to any block folder laid out as
+``<animal>/<date>/block_<num>`` to use another block, and
+``PETS_BEHAVIOR_SAMPLE_BLOCK`` likewise for the behavior block. The animal,
+date and block number are read from the path. Some tests write into the
+block (e.g. ``analysis/self_kerr_refs.csv``), so point these at a disposable
+copy, never at the original data. Tests that need it should request it; on
+machines without the sample data they will be skipped automatically so CI
+does not break.
 
 The ``qapp`` fixture provides a single :class:`QApplication` per test
 session so we can instantiate Qt widgets headlessly without ``pytest-qt``.
@@ -20,11 +26,34 @@ from pathlib import Path
 import pytest
 
 
-SAMPLE_BLOCK_PATH = Path(r"D:\sample_data_for_eye_repo\PV_106\2025_09_04\block_015")
+SAMPLE_BLOCK_PATH = Path(
+    os.environ.get(
+        "PETS_SAMPLE_BLOCK",
+        r"D:\sample_data_for_eye_repo\PV_106\2025_09_04\block_015",
+    )
+)
 
 BEHAVIOR_SAMPLE_BLOCK_PATH = Path(
-    r"D:\sample_data_for_eye_repo\PV_126\2024_07_18\block_006"
+    os.environ.get(
+        "PETS_BEHAVIOR_SAMPLE_BLOCK",
+        r"D:\sample_data_for_eye_repo\PV_126\2024_07_18\block_006",
+    )
 )
+
+
+def block_ids(block_path: Path) -> dict:
+    """``animal_call``, ``experiment_date`` and ``block_num`` from a block path."""
+    block_path = Path(block_path)
+    return {
+        "animal_call": block_path.parents[1].name,
+        "experiment_date": block_path.parent.name,
+        "block_num": block_path.name.removeprefix("block_"),
+    }
+
+
+@pytest.fixture(scope="session")
+def sample_block_ids(sample_block_path: Path) -> dict:
+    return block_ids(sample_block_path)
 
 
 def _sample_block_available() -> bool:
@@ -50,9 +79,7 @@ def sample_block(sample_block_path: Path):
     )
 
     block = BlockSync(
-        animal_call="PV_106",
-        experiment_date="2025_09_04",
-        block_num="015",
+        **block_ids(sample_block_path),
         path_to_animal_folder=str(sample_block_path.parents[2]),
     )
     load_final_sync_df(block, verbose=False)
@@ -71,9 +98,7 @@ def _behavior_sample_block_available() -> bool:
         if not BEHAVIOR_SAMPLE_BLOCK_PATH.is_dir():
             return False
         handle = BlockHandle(
-            animal_call="PV_126",
-            experiment_date="2024_07_18",
-            block_num="006",
+            **block_ids(BEHAVIOR_SAMPLE_BLOCK_PATH),
             block_path=BEHAVIOR_SAMPLE_BLOCK_PATH,
             path_to_animal_folder=BEHAVIOR_SAMPLE_BLOCK_PATH.parents[2],
         )
@@ -86,7 +111,7 @@ def _behavior_sample_block_available() -> bool:
 def behavior_sample_block_path() -> Path:
     if not _behavior_sample_block_available():
         pytest.skip(
-            f"Behavior sample block (PV_126 block 006) or lizMov.mat not found at "
+            f"Behavior sample block or its lizMov.mat not found at "
             f"{BEHAVIOR_SAMPLE_BLOCK_PATH}; skipping behavior integration tests."
         )
     return BEHAVIOR_SAMPLE_BLOCK_PATH
@@ -98,13 +123,29 @@ def behavior_sample_block(behavior_sample_block_path: Path):
     from eye_tracking_system_tools.preprocessing.BlockSync_class import BlockSync
 
     block = BlockSync(
-        animal_call="PV_126",
-        experiment_date="2024_07_18",
-        block_num="006",
+        **block_ids(behavior_sample_block_path),
         path_to_animal_folder=str(behavior_sample_block_path.parents[2]),
     )
     block.block_get_lizard_movement()
     return block
+
+
+@pytest.fixture(autouse=True)
+def _nonblocking_message_boxes(monkeypatch):
+    """Make QMessageBox.information/warning/critical return at once.
+
+    Headless (offscreen) runs have nobody to click OK, so a modal box would
+    hang the test forever. Boxes that ask a question are left alone.
+    """
+    try:
+        from PyQt6 import QtWidgets
+    except Exception:
+        return
+    ok = QtWidgets.QMessageBox.StandardButton.Ok
+    for name in ("information", "warning", "critical"):
+        monkeypatch.setattr(
+            QtWidgets.QMessageBox, name, staticmethod(lambda *a, **k: ok)
+        )
 
 
 @pytest.fixture(scope="session")

@@ -253,6 +253,7 @@ python scripts/validate_preprocessing_gui_load.py `
 src/eye_tracking_system_tools/
 ├── annotation/          # The GUIs: launcher.py (the front door, `pets`), shared/ (their common base),
 │                        # preprocessing_gui/, block_annotator/, event_explorer/
+├── ephys_analysis/      # Readers for arena events and the head sensor (Block Annotator's suggestions use them)
 ├── preprocessing/       # Data synchronization and preprocessing
 │   ├── block_synchronization.ipynb
 │   ├── data_verification.ipynb

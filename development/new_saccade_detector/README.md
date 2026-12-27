@@ -22,6 +22,12 @@ A new detector, beside the old one, that finds every eye movement in a block, na
 - **Bridged:** a single lost frame, crossed fast and within 60 deg of every moving frame beside it, stays inside its movement. The lost frame has role `missing` and no speed.
 - **Near a gap is not the same as not real.** On PV_288 the video confirms 83 to 92% of fast movements set aside for a gap, about as many as of the good ones (92 to 94%); on PV_143's left eye 39% against 91%. The rule also takes about a quarter of the movements over 20 deg on PV_288.
 
+## Stage 4: naming the kinds (2026-12-27)
+`analysis/eye_movement_kinds.py` names each movement and says why; `analysis/head_turn.py` learns, for each eye, what the eye does to make up for a head turn. The link is learned only from slow eye movement, and each movement is judged with a link learned from other parts of the block. `find_and_name(left, right, head)` runs everything.
+
+- Two limits the plan did not have: the head must turn at least 0.5 deg, and must explain at least a quarter of the movement's size. The second moves many movements between `compensation`, `unclear` and `slow drift`, so it is reported with every run of `name_kinds.py`.
+- The link gets the direction right far above chance, but predicts only 27% of the slow movement it was not learned from. Trust the direction, not the size.
+
 ## Files
 | File | What it does |
 |---|---|
@@ -31,12 +37,14 @@ A new detector, beside the old one, that finds every eye movement in a block, na
 | `examples.py` | three examples with every frame's role |
 | `set_aside.py` | what is set aside and why, saccades broken on purpose, the check against the video |
 | `bridged.py` | bridged saccades with their video frames |
+| `name_kinds.py`, `kind_examples.py` | the kinds on one block with their checks; two examples of each |
+| `kerr.py` | the angles with the Kerr reference moved |
 
 ## Running it
 PETS may be installed from another folder, so point Python at this one:
 
 ```bash
-PYTHONPATH=$PWD:$PWD/src python -m pytest -q tests/test_old_saccade_detector_unchanged.py tests/test_eye_movements.py
+PYTHONPATH=$PWD:$PWD/src python -m pytest -q tests/test_old_saccade_detector_unchanged.py tests/test_eye_movements.py tests/test_eye_movement_kinds.py
 ```
 
 The sample blocks are read from `~/sample_data`, or from `PETS_SAMPLE_DATA`.

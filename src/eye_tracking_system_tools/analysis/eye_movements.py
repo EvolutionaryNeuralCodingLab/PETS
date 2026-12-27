@@ -2,7 +2,7 @@
 
 This stands beside the old saccade detector (``saccade_events.py``) and shares no
 code with it. It finds and measures (``find_movements``), then says which movements
-cannot be trusted and why (``set_aside``). Naming the kinds is a later step.
+cannot be trusted and why (``set_aside``). ``eye_movement_kinds.py`` names the kinds.
 
 Two tables come out:
 
@@ -68,6 +68,10 @@ class Settings:
     pupil_change_per_frame: float = 0.08
     undone_share: float = 0.5
     trust_limit_deg: float = 1.0
+    head_turns_deg: float = 0.5
+    with_or_against_deg: float = 60.0
+    compensation_least_share: float = 0.25
+    return_within_ms: float = 100.0
 
     @property
     def fast_deg_per_s(self) -> float:
@@ -505,6 +509,8 @@ def set_aside(movements: pd.DataFrame, settings: Settings | None = None) -> pd.D
     """
     s = settings or Settings()
     m = movements.copy()
+    if m.empty:
+        return m
     m["near_gap"] = (m["frames_from_gap_before"] <= s.near_gap_frames) | (
         m["frames_from_gap_after"] <= s.near_gap_frames
     )

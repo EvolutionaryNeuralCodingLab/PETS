@@ -5,8 +5,14 @@
 fast_deg_per_60hz_frame: 0.8
 
 # Start and end: frames before and after the fast part that already, or still,
-# move the same way, clearly above the tracking noise. null = no limit: the ending
-# lasts for as long as the eye clearly keeps moving the same way.
+# move the same way, clearly above the tracking noise. Going outward from the fast part, a
+# frame is added while all of this is true, and the first that fails stops it:
+#   1. it is tracked, and belongs to no other movement;
+#   2. its speed is not above the fast threshold;
+#   3. its step points within same_way_deg of the fast part's net direction;
+#   4. its step is longer than noise_times the local noise: the lower speed limit.
+# The local noise is the median step of the still eye around that moment, / 1.18.
+# null = no limit on the number of frames.
 max_buildup_frames: 2
 max_deceleration_frames: null
 same_way_deg: 45.0          # within this angle of the movement's direction
@@ -36,3 +42,10 @@ near_gap_frames: 3            # artifact: a lost frame this close, on either sid
 pupil_change_per_frame: 0.08  # suspect: pupil size changes by more than this share in a frame
 undone_share: 0.5             # suspect: a one-frame jump with less than this left a frame later
 trust_limit_deg: 1.0          # smaller ones stay in the table, out of the counts
+
+# Kinds (analysis/eye_movement_kinds.py). These too work on the finished table.
+head_turns_deg: 0.5             # the head turned at least this much during the movement
+with_or_against_deg: 60.0       # this close to the way that makes up for the head: against it;
+                                # this close to the opposite way: with it
+compensation_least_share: 0.25  # the head's turn explains at least this share of the size
+return_within_ms: 100.0         # a return starts this soon after a fast movement ends

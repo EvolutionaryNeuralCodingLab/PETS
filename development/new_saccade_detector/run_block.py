@@ -9,6 +9,7 @@ from pathlib import Path
 import numpy as np, pandas as pd
 import old_detector_fingerprint as old
 from eye_tracking_system_tools.analysis import eye_movements as em
+from kerr import moved_reference
 
 animal = sys.argv[1]; pickles = Path(sys.argv[2]) if len(sys.argv) > 2 else None
 s = em.load_settings(); r = old.detect(animal); out = old.REPO / "outputs/new_saccade_detector"; out.mkdir(parents=True, exist_ok=True)
@@ -20,21 +21,6 @@ minutes = (r.left.ms_axis.iloc[-1] - r.left.ms_axis.iloc[0]) / 6e4
 def counts(x):
     f = x[x.crosses_threshold]; q = x[~x.crosses_threshold]
     return dict(fast=len(f), fast_1deg=(f.size_deg >= 1).sum(), slow=len(q), slow_1deg=(q.size_deg >= 1).sum())
-
-
-def moved_reference(x, dx, dy):
-    """The Kerr angles again, as BlockSync.kerr makes them, with the reference point moved."""
-    f = em.pixels_per_radian(x); ok = x.k_phi.notna()
-    cx, cy, w = x.center_x.to_numpy(float), x.center_y.to_numpy(float), x.ratio2.to_numpy(float)
-    rx = np.nanmedian(cx - f * np.sin(np.radians(x.k_phi)))
-    ry = np.nanmedian(cy - f * np.cos(np.radians(x.k_phi)) * np.sin(np.radians(x.k_theta)))
-    def angles(ax, ay):
-        g = np.isfinite(w); scale = np.nansum(np.sqrt(1 - w[g] ** 2) * np.hypot(cx[g] - ax, cy[g] - ay)) / np.sum(1 - w[g] ** 2)
-        with np.errstate(invalid="ignore"):
-            p = np.arcsin((cx - ax) / scale); return np.degrees(p), np.degrees(np.arcsin((cy - ay) / (np.cos(p) * scale))), scale
-    p0, t0, f0 = angles(rx, ry)
-    p, t, f1 = angles(rx + dx, ry + dy)
-    return x.assign(k_phi=p, k_theta=t), f0 / f1, np.nanmax(np.abs(p0 - x.k_phi))
 
 
 print("=====", animal, round(minutes, 1), "minutes")

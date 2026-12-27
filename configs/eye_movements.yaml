@@ -1,0 +1,28 @@
+# Settings of the eye movement finder (analysis/eye_movements.py).
+# The old saccade detector has its own settings and does not read this file.
+
+# A frame is fast above this many degrees per 60 Hz frame (0.8 = 48 deg/s).
+fast_deg_per_60hz_frame: 0.8
+
+# Start and end: frames before and after the fast part that already, or still,
+# move the same way, clearly above the tracking noise. null = no limit: the ending
+# lasts for as long as the eye clearly keeps moving the same way.
+max_buildup_frames: 2
+max_deceleration_frames: null
+same_way_deg: 45.0          # within this angle of the movement's direction
+noise_times: 3.0            # and above this many times the local noise
+
+# One movement or two.
+cut_turn_deg: 90.0          # cut where direction turns by more than this
+join_slow_frames: 1         # join across this many slow frames, if both sides go the same way
+
+# Movements that never cross the threshold: net movement over a window of
+# this many frames, above noise_times the noise of that same window.
+slow_window_frames: 5
+slow_min_size_deg: 0.5
+slow_end_noise: 1.5         # its ends: within this many times the noise of its lowest and highest point
+
+# Local noise: median over still frames, around each frame.
+noise_window_s: 10.0
+noise_min_still_frames: 120
+still_margin_s: 0.25        # still = at least this far from any fast or missing frame

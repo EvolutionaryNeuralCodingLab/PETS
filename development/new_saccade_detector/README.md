@@ -8,11 +8,26 @@ A new detector, beside the old one, that finds every eye movement in a block, na
 - `tests/data/old_saccade_detector_fingerprint.json` holds counts and hashes only, because this repository is public. The full tables are saved beside it in `outputs/old_detector_baseline/`, which git ignores; `tests/old_detector_fingerprint.py` makes both.
 - The hashes are exact, and were made on a Mac. Another kind of computer may round the last digit differently and fail without a real change.
 
+## Stage 2: finding movements (2026-12-27)
+`src/eye_tracking_system_tools/analysis/eye_movements.py`, with its settings in `configs/eye_movements.yaml`. It finds and measures; it does not yet judge bad data or name kinds, so its counts include movements beside lost frames.
+
+- **Real video time.** The eye cameras run at about 62.4 frames a second and the synced table has 60 rows a second, so one row in 25 steps over a video frame. Speed is therefore in degrees per second, with the frame time measured from each trace. The threshold is 48 deg/s (0.8 deg per 60 Hz frame).
+- **Roles beyond the plan:** `dip`, the one slow frame a movement was joined over, and `slow`, a frame of a movement that never crosses the threshold.
+- **Slow movements** are found on the net movement over 5 frames. Known drifts of 1.5 to 4 deg are found whole from 12 deg/s up on PV_288 and from 6 deg/s up on PV_143; slower ones are found in part or not at all.
+- **An ending has no fixed length** (Nimrod, 2026-12-27): it lasts while the eye clearly keeps moving the same way. The start still looks back 2 frames at most. When one noisy frame breaks an ending, the rest is a slow movement of its own, marked `continues_last` (7 to 8% of fast movements).
+
+| File | What it does |
+|---|---|
+| `tests/test_eye_movements.py` | made-up traces with exact answers, and known movements in the quiet parts of the sample blocks |
+| `tests/known_movements.py` | the longer table of the same, for any setting |
+| `run_block.py` | both tables for a block, counts, the Kerr reference moved by 10 and 20 pixels, the check against the video |
+| `examples.py` | three examples with every frame's role |
+
 ## Running it
 PETS may be installed from another folder, so point Python at this one:
 
 ```bash
-PYTHONPATH=$PWD:$PWD/src python -m pytest -q tests/test_old_saccade_detector_unchanged.py
+PYTHONPATH=$PWD:$PWD/src python -m pytest -q tests/test_old_saccade_detector_unchanged.py tests/test_eye_movements.py
 ```
 
 The sample blocks are read from `~/sample_data`, or from `PETS_SAMPLE_DATA`.

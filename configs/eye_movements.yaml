@@ -26,3 +26,13 @@ slow_end_noise: 1.5         # its ends: within this many times the noise of its 
 noise_window_s: 10.0
 noise_min_still_frames: 120
 still_margin_s: 0.25        # still = at least this far from any fast or missing frame
+
+# A single lost frame inside a movement: bridged when it is crossed above the fast
+# threshold, within this angle of every moving frame beside it.
+bridge_in_line_deg: 60.0
+
+# Set aside. These work on the finished table, without finding the movements again.
+near_gap_frames: 3            # artifact: a lost frame this close, on either side
+pupil_change_per_frame: 0.08  # suspect: pupil size changes by more than this share in a frame
+undone_share: 0.5             # suspect: a one-frame jump with less than this left a frame later
+trust_limit_deg: 1.0          # smaller ones stay in the table, out of the counts

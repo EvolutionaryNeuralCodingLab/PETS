@@ -123,10 +123,71 @@ def test_slow_drift_is_found_once_and_never_fast(speed):
 
 
 def test_a_movement_never_crosses_lost_frames():
-    m, s = em.find_movements(trace([3, 3, 3, 3], lose=[AT + 2]))
-    assert s.phi_deg.notna().all()
+    m, s = em.find_movements(trace([3] * 7, lose=[AT + 2, AT + 3]))
+    assert s.phi_deg.notna().all() and not m.bridged.any()
     assert (m.end_row < AT + 2).sum() == 1
     assert m.frames_from_gap_after[0] == 1
+    assert em.set_aside(m).quality.tolist() == ["artifact"] * 2
+
+
+def test_one_lost_frame_inside_a_movement_is_bridged():
+    m, s = em.find_movements(trace([0.5, 3, 3, 3, 3, 0.5], lose=[AT + 2]))
+    assert len(m) == 1 and m.bridged[0]
+    assert m.size_deg[0] == pytest.approx(13, abs=0.1)
+    assert roles(s) == ["before", "buildup", "fast", "missing", "fast", "fast", "deceleration"]
+    lost = s[s.role == "missing"].iloc[0]
+    assert np.isnan([lost.phi_deg, lost.speed_deg_s]).all()
+    assert m.top_speed_deg_s[0] == pytest.approx(3 / 0.016, rel=0.02)  # not doubled
+    assert s.crosses_up.sum() == s.crosses_down.sum() == 1
+    assert em.set_aside(m).counted[0]
+
+
+def test_a_movement_that_starts_on_the_lost_frame():
+    m, s = em.find_movements(trace([3, 3, 3], lose=[AT]))
+    assert len(m) == 1 and m.bridged[0] and m.size_deg[0] == pytest.approx(9, abs=0.1)
+    assert roles(s) == ["before", "missing", "fast", "fast"]
+    assert s.crosses_up.tolist() == [False, False, True, False]
+
+
+def test_a_lost_frame_is_not_bridged_without_a_movement_in_line():
+    still = em.find_movements(trace([0, 0, 0], lose=[AT + 1]))[0]
+    assert len(still) == 0
+    x = trace([-3, 3, 3], lose=[AT + 1])  # goes back across the gap, then on
+    x.loc[AT + 1 :, "k_theta"] += 6
+    assert not em.find_movements(x)[0].bridged.any()
+
+
+def test_another_gap_close_by_still_sets_a_bridged_movement_aside():
+    m = em.set_aside(em.find_movements(trace([3, 3, 3, 3], lose=[AT + 1, AT + 6]))[0])
+    assert m.bridged[0] and m.quality[0] == "artifact"
+
+
+@pytest.mark.parametrize("away, quality", [(3, "artifact"), (4, "good")])
+def test_three_frames_from_a_gap_on_both_sides(away, quality):
+    for lost in (AT - 1 - away, AT + 1 + away):
+        m = em.set_aside(em.find_movements(trace([4, 4], lose=[lost, lost + (1 if lost > AT else -1)]))[0])
+        assert m.quality.tolist() == [quality]
+
+
+def test_a_jump_of_the_pupil_size_is_suspect():
+    x = trace([4, 4]).assign(pupil_diameter=30.0)
+    assert em.set_aside(em.find_movements(x)[0]).quality[0] == "good"
+    x.loc[AT + 1 :, "pupil_diameter"] = 33.0
+    m = em.set_aside(em.find_movements(x)[0])
+    assert m.quality[0] == "suspect" and m.reason[0] == "pupil size jumps"
+
+
+def test_a_tracking_hop_is_suspect_both_ways():
+    m = em.set_aside(em.find_movements(trace([4, -4]))[0])
+    assert m.quality.tolist() == ["suspect"] * 2
+    m = em.set_aside(em.find_movements(trace([4, -1.5]))[0])  # mostly stays: a real jump
+    assert m.quality[0] == "good"
+
+
+def test_small_ones_stay_in_the_table_and_out_of_the_counts():
+    m = em.set_aside(em.find_movements(trace([0.9]))[0])
+    assert m.quality.tolist() == ["small"] and not m.counted[0]
+    assert em.set_aside(m, em.Settings(trust_limit_deg=0.5)).counted[0]  # no new finding needed
 
 
 def test_a_still_eye_gives_two_empty_tables():
@@ -168,8 +229,9 @@ def test_every_fast_frame_is_in_exactly_one_movement(block):
     for eye, x in (("L", r.left), ("R", r.right)):
         t = em._Steps(x, S)
         mine = inside[inside.eye == eye]
-        assert set(mine.row[mine.role == "fast"]) == set(t.row[t.fast])
-        assert (mine.speed_deg_s[mine.role != "fast"] <= S.fast_deg_per_s).all()
+        assert set(mine.row[mine.role == "fast"]) == set(t.row[t.fast & ~t.bridged])
+        assert set(mine.row[mine.role == "missing"]) == set(t.row[t.bridged])
+        assert not (mine.speed_deg_s[mine.role != "fast"] > S.fast_deg_per_s).any()
     # the two tables agree on every size
     ends = s.groupby(["eye", "movement"])[["phi_deg", "theta_deg"]].agg(["first", "last"])
     size = np.hypot(

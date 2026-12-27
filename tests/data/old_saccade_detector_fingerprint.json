@@ -1,0 +1,104 @@
+{
+ "settings": {
+  "saccade": {
+   "speed_threshold_deg_per_frame": 0.8,
+   "directional_delta_threshold_deg": 90.0,
+   "min_subsaccade_samples": 2,
+   "min_net_disp_deg": 0.5,
+   "speed_profile": true
+  },
+  "binocular": {
+   "sync_diff_ms": 34.0
+  }
+ },
+ "blocks": {
+  "PV_288": {
+   "inputs": {
+    "left_eye_data_raw_verified.csv": "8461be47e0e835a1",
+    "right_eye_data_raw_verified.csv": "5b20cab8cb0a0a09"
+   },
+   "events": 2889,
+   "left": 1454,
+   "right": 1435,
+   "pairs": 886,
+   "columns": {
+    "saccade_start_ind": "949d6e52e9d40b24",
+    "saccade_end_ind": "dca72cdad7bc4c5c",
+    "saccade_start_timestamp": "fb15d8a1092eafac",
+    "saccade_end_timestamp": "f9898ebed69fc89d",
+    "saccade_on_ms": "4d276ad4ebf7d1e0",
+    "saccade_off_ms": "abb3d6eaf1f28425",
+    "length": "3de994e975dc6dae",
+    "magnitude_raw_pixel": "ce2e1f80596b53bc",
+    "magnitude_pixel": "ce2e1f80596b53bc",
+    "magnitude_raw_angular": "4ee9d14789557296",
+    "overall_angle_deg": "98bb3e1f98671c14",
+    "net_angular_disp": "ca5d62cc257f729c",
+    "speed_profile_pixel": "9599d2be8a1f42a6",
+    "speed_profile_pixel_calib": "9599d2be8a1f42a6",
+    "speed_profile_angular": "c341ab3ee609dc92",
+    "diameter_profile": "bb895ab8403fa084",
+    "theta_init_pos": "72b8f63be00c5fdd",
+    "theta_end_pos": "de98bcc5b0e3d825",
+    "phi_init_pos": "3bc72fea11bdba46",
+    "phi_end_pos": "cafd5f8e1a42da65",
+    "delta_theta": "cecd7cc16de370c6",
+    "delta_phi": "3a57288ba9ccef5b",
+    "peak_velocity": "8c16e55600b831ac",
+    "time_to_peak_v": "d6284c3b0831d26c",
+    "eye": "ecb24c3ea121b03b",
+    "block": "5b840cf1f021992e",
+    "animal": "4cee52510ae81a80",
+    "head_movement": "e15ba08d06cfd425",
+    "concurrency": "a69e107769996ce4",
+    "Main": "80aaaf05b1a8b679",
+    "Sub": "4e5880269c0ff320",
+    "bad_detections": "672cec6de33d1c61"
+   }
+  },
+  "PV_143": {
+   "inputs": {
+    "left_eye_data_degrees_raw_verified.csv": "2c8309feb7d2b1d4",
+    "right_eye_data_degrees_raw_verified.csv": "9aa42bb3955d2c2a"
+   },
+   "events": 1186,
+   "left": 607,
+   "right": 579,
+   "pairs": 390,
+   "columns": {
+    "saccade_start_ind": "889a107032918d04",
+    "saccade_end_ind": "4859bc36a0e384b8",
+    "saccade_start_timestamp": "39397100a907d396",
+    "saccade_end_timestamp": "6ef41ab45fac1fe0",
+    "saccade_on_ms": "ce18200f96a9f221",
+    "saccade_off_ms": "569a6c61cffe18f4",
+    "length": "0c97f9d4c3c7979f",
+    "magnitude_raw_pixel": "6a74a82286376b73",
+    "magnitude_pixel": "6a74a82286376b73",
+    "magnitude_raw_angular": "c7177539768fe8ee",
+    "overall_angle_deg": "a8bc27fcca37f473",
+    "net_angular_disp": "a6b776fabd0487b1",
+    "speed_profile_pixel": "ee2ddf88ae5d93c6",
+    "speed_profile_pixel_calib": "ee2ddf88ae5d93c6",
+    "speed_profile_angular": "aa09c890a0f6a56e",
+    "diameter_profile": "c7bff5741f54b2cd",
+    "theta_init_pos": "8dbfbf322e72149a",
+    "theta_end_pos": "75e1df324d20c4db",
+    "phi_init_pos": "1cb664770fcefedc",
+    "phi_end_pos": "77ceab79c604131b",
+    "delta_theta": "5e4cbdc5522d268f",
+    "delta_phi": "3b4e121692b5a127",
+    "peak_velocity": "4adf5651fb028ffb",
+    "time_to_peak_v": "209db9502844bad2",
+    "eye": "339e688502b9d086",
+    "block": "f7a76617f6cfc42d",
+    "animal": "f7e0688af6463011",
+    "head_movement": "9d854ff060902373",
+    "concurrency": "e236c6c4e10ce9fc",
+    "Main": "89c22025cce9aeaa",
+    "Sub": "acd141b22694d563",
+    "bad_detections": "ae77a90b1805c310"
+   }
+  }
+ }
+}

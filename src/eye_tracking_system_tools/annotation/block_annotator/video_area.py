@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
+
 from PyQt6 import QtCore, QtWidgets
 
 from eye_tracking_system_tools.annotation.shared.video_widget import VideoPanel
@@ -18,6 +20,7 @@ class VideoArea(QtWidgets.QSplitter):
 
     def __init__(self, parent=None):
         super().__init__(QtCore.Qt.Orientation.Vertical, parent)
+        self._readers = ThreadPoolExecutor(3, thread_name_prefix="video")
         self.left = VideoPanel("Left eye", min_width=160, min_height=90, compact=True)
         self.right = VideoPanel("Right eye", min_width=160, min_height=90, compact=True)
         self.arena = VideoPanel("", min_width=240, min_height=120, compact=True)
@@ -56,6 +59,16 @@ class VideoArea(QtWidgets.QSplitter):
 
     def panels(self) -> tuple[VideoPanel, VideoPanel, VideoPanel]:
         return self.arena, self.left, self.right
+
+    def show_frames(self, frames, *, fast: bool) -> None:
+        """Show one frame per panel (in the order of ``panels``). The videos are read at the same
+        time, so a jump takes as long as the slowest of them and not as long as all together."""
+        panels = self.panels()
+        for panel, frame in zip(panels, frames):
+            panel.set_fast_scale(fast)
+            panel.set_frame(frame)
+        for panel, image in zip(panels, self._readers.map(VideoPanel.render_frame, panels)):
+            panel.display_image(image)
 
     def eye(self, side: str) -> VideoPanel:
         return self.left if side == "left" else self.right

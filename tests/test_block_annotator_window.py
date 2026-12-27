@@ -192,12 +192,16 @@ def test_the_choices_are_remembered(window, app):
 
 def test_flips_and_tracked_pupil_act_on_the_right_eye_only_where_asked(window, app):
     win = window()
-    bright_left = shades(win._left_panel)
-    assert bright_left[0] > bright_left[1]
-    win._view.set_on("left_flip_h", True)
+    # mirrored sideways unless the user says otherwise: the bright left half is on the right
+    for panel in (win._left_panel, win._right_panel):
+        assert shades(panel)[0] < shades(panel)[1]
+    assert "+ is left" in win._eye_plots._plots["horizontal"].plotItem.titleLabel.text
+    win._view.set_on("left_flip_h", False)
     app.processEvents()
-    flipped, other = shades(win._left_panel), shades(win._right_panel)
-    assert flipped[0] < flipped[1] and other[0] > other[1]
+    plain, other = shades(win._left_panel), shades(win._right_panel)
+    assert plain[0] > plain[1] and other[0] < other[1]
+    title = win._eye_plots._plots["horizontal"].plotItem.titleLabel.text
+    assert "right (left eye), left (right eye)" in title
     before = win._left_panel._label.pixmap().toImage()
     win._view.set_on("tracked_pupil", True)
     assert win._left_panel._label.pixmap().toImage() != before

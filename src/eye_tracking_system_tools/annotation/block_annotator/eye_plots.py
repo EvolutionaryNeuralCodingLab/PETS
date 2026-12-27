@@ -18,6 +18,8 @@ TITLES = {
     "vertical": "Up-down (°)",
     "pupil": "Pupil diameter (px)",
 }
+# Where + points in the picture: in the video as recorded, and when it is mirrored.
+DIRECTIONS = {"horizontal": ("right", "left"), "vertical": ("down", "up")}
 # The smallest range shown: tracking noise in a still eye should look still.
 MIN_SPAN = {"horizontal": 5.0, "vertical": 5.0, "pupil": 10.0}
 
@@ -43,12 +45,15 @@ class EyePlots(QtWidgets.QWidget):
         self._half_ms = 1000.0
         self._ms: float | None = None
         self._ranges: dict[str, tuple[float, float]] = {}
+        self._mirrored: dict[str, dict[str, bool]] = {}
+        self._sources = ""
 
         layout = QtWidgets.QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
         palette = self.palette()
         ink = palette.color(palette.ColorRole.WindowText)
+        self._ink = ink
         paper = palette.color(palette.ColorRole.Base)
         colors = EYE_COLORS_ON_DARK if paper.lightness() < 128 else EYE_COLORS
         self._legend = QtWidgets.QLabel(
@@ -97,15 +102,32 @@ class EyePlots(QtWidgets.QWidget):
             note = "No eye angles yet: they appear after the Kerr step in Preprocess."
         else:
             note = ""
+        self._sources = "\n".join(f"{side} eye: {t.source}" for side, t in traces.items())
         self._message.setText(note)
         self._message.setVisible(bool(note))
         self._legend.setVisible(bool(have))
-        self.setToolTip(
-            "Directions are those of the unmirrored eye video: + is right, and + is down.\n"
-            + "\n".join(f"{side} eye: {t.source}" for side, t in traces.items())
-        )
+        self._show_directions()
         self._show_ms_axis_on_last()
         self.refresh()
+
+    def set_mirrored(self, sideways: dict[str, bool], up_down: dict[str, bool]) -> None:
+        """How each eye's video is mirrored on screen. The values never change; the titles say
+        which way + points in the picture as it is shown."""
+        self._mirrored = {"horizontal": dict(sideways), "vertical": dict(up_down)}
+        self._show_directions()
+
+    def _show_directions(self) -> None:
+        for quantity, (plain, mirrored) in DIRECTIONS.items():
+            on = self._mirrored.get(quantity, {})
+            ways = {side: mirrored if on.get(side) else plain for side in EYE_COLORS}
+            if len(set(ways.values())) == 1:
+                text = f"+ is {ways['left']}"
+            else:
+                text = f"+ is {ways['left']} (left eye), {ways['right']} (right eye)"
+            self._plots[quantity].setTitle(f"{TITLES[quantity]}: {text}", size="9pt", color=self._ink)
+        self.setToolTip(
+            "The titles say which way + points in the videos as they are shown now.\n" + self._sources
+        )
 
     def set_half_window_ms(self, half_ms: float) -> None:
         self._half_ms = float(half_ms)

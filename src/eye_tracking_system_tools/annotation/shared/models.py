@@ -11,14 +11,20 @@ import numpy as np
 import pandas as pd
 
 
+DEFAULT_EVENT_TYPES = ("Screen strike", "Prey detection", "Prey capture", "Blink", "Noise")
+# What a config file without its own list meant before the types above became the defaults.
+OLD_EVENT_TYPES = ("saccade", "blink", "noise", "pupil event")
+
+BY_HAND = "by hand"  # an event's source when nobody suggested it
+
+
 @dataclass
 class AnnotatorConfig:
-    event_types: list[str] = field(
-        default_factory=lambda: ["saccade", "blink", "noise", "pupil event"]
-    )
+    event_types: list[str] = field(default_factory=lambda: list(DEFAULT_EVENT_TYPES))
     default_range_half_width_ms: float = 100.0
     playback_fps: float = 60.0
     step_rows: int = 1
+    suggestions: dict[str, Any] = field(default_factory=dict)  # the detectors' settings
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -26,6 +32,7 @@ class AnnotatorConfig:
             "default_range_half_width_ms": self.default_range_half_width_ms,
             "playback_fps": self.playback_fps,
             "step_rows": self.step_rows,
+            "suggestions": dict(self.suggestions),
         }
 
     def add_event_type(self, name: str) -> bool:
@@ -40,7 +47,7 @@ class AnnotatorConfig:
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> AnnotatorConfig:
-        types = data.get("event_types") or ["saccade", "blink", "noise", "pupil event"]
+        types = data.get("event_types") or list(OLD_EVENT_TYPES)
         if types and isinstance(types[0], dict):
             types = [t.get("name", str(t)) for t in types]
         return cls(
@@ -50,6 +57,7 @@ class AnnotatorConfig:
             ),
             playback_fps=float(data.get("playback_fps", 60.0)),
             step_rows=int(data.get("step_rows", 1)),
+            suggestions=dict(data.get("suggestions") or {}),
         )
 
 
@@ -65,6 +73,8 @@ class AnnotationEvent:
     l_eye_frame: int | None = None
     r_eye_frame: int | None = None
     note: str = ""
+    source: str = BY_HAND  # or the detector that suggested it
+    detector: dict[str, Any] | None = None  # what it suggested, its settings and the decision
     id: str = field(default_factory=lambda: str(uuid.uuid4()))
 
     def to_dict(self) -> dict[str, Any]:
@@ -80,6 +90,8 @@ class AnnotationEvent:
             "l_eye_frame": self.l_eye_frame,
             "r_eye_frame": self.r_eye_frame,
             "note": self.note,
+            "source": self.source,
+            "detector": self.detector,
         }
 
     @classmethod
@@ -96,6 +108,8 @@ class AnnotationEvent:
             l_eye_frame=data.get("l_eye_frame"),
             r_eye_frame=data.get("r_eye_frame"),
             note=str(data.get("note", "")),
+            source=str(data.get("source") or BY_HAND),
+            detector=data.get("detector"),
         )
 
 

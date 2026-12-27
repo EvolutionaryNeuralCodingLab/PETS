@@ -528,11 +528,19 @@ class VideoPanel(QtWidgets.QWidget):
         self._label.setPixmap(pix)
 
     def show_frame(self, frame_idx: int | None, info: str = "") -> None:
+        self.set_frame(frame_idx)
+        self.display_image(self.render_frame(), info)
+
+    def set_frame(self, frame_idx: int | None) -> None:
+        """Choose the frame for ``render_frame`` (GUI thread)."""
         self._last_frame_idx = frame_idx
         if self._compact:
             self._pixel_ratio = self.devicePixelRatioF()
-        qimg = self.prepare_frame(frame_idx, fast_scale=self._fast_scale)
-        self.display_image(qimg, info)
+
+    def render_frame(self) -> QtGui.QImage | None:
+        """The chosen frame, ready for ``display_image``. May run in another thread while the GUI
+        thread waits for it."""
+        return self.prepare_frame(self._last_frame_idx, fast_scale=self._fast_scale)
 
     def resizeEvent(self, event):
         super().resizeEvent(event)

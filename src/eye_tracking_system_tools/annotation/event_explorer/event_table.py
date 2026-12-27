@@ -15,6 +15,7 @@ SELECT_KEY = "__select__"
 
 COLUMN_SPECS: list[tuple[str, str, callable]] = [
     ("event_type", "Event type", lambda r: r.event_type),
+    ("source", "Source", lambda r: r.source),
     ("animal_call", "Animal", lambda r: r.animal_call),
     ("experiment_date", "Date", lambda r: r.experiment_date or ""),
     ("block_num", "Block", lambda r: r.block_num),
@@ -132,7 +133,7 @@ class EventTableModel(QtCore.QAbstractTableModel):
         if self._visible_keys[index.column()] != SELECT_KEY:
             return False
         rec = self._records[index.row()]
-        checked = int(value) == int(QtCore.Qt.CheckState.Checked)
+        checked = QtCore.Qt.CheckState(value) == QtCore.Qt.CheckState.Checked
         self.set_checked(rec.event_id, checked)
         self.dataChanged.emit(index, index, [QtCore.Qt.ItemDataRole.CheckStateRole])
         return True
@@ -173,6 +174,7 @@ class EventFilterProxy(QtCore.QSortFilterProxyModel):
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
         self._event_types: set[str] = set()
+        self._sources: set[str] = set()
         self._animals: set[str] = set()
         self._blocks: set[str] = set()
         self._date_from: str | None = None
@@ -188,6 +190,7 @@ class EventFilterProxy(QtCore.QSortFilterProxyModel):
         self,
         *,
         event_types: set[str] | None = None,
+        sources: set[str] | None = None,
         animals: set[str] | None = None,
         blocks: set[str] | None = None,
         date_from: str | None = None,
@@ -200,6 +203,7 @@ class EventFilterProxy(QtCore.QSortFilterProxyModel):
         require_oe: bool = False,
     ) -> None:
         self._event_types = event_types or set()
+        self._sources = sources or set()
         self._animals = animals or set()
         self._blocks = blocks or set()
         self._date_from = date_from
@@ -218,6 +222,8 @@ class EventFilterProxy(QtCore.QSortFilterProxyModel):
         if rec is None:
             return False
         if self._event_types and rec.event_type not in self._event_types:
+            return False
+        if self._sources and rec.source not in self._sources:
             return False
         if self._animals and rec.animal_call not in self._animals:
             return False
@@ -251,6 +257,7 @@ class EventFilterProxy(QtCore.QSortFilterProxyModel):
 
 class EventTableWidget(QtWidgets.QWidget):
     selection_changed = QtCore.pyqtSignal(list)
+    open_requested = QtCore.pyqtSignal(object)  # an EventRecord: a row was double-clicked
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
@@ -286,6 +293,14 @@ class EventTableWidget(QtWidgets.QWidget):
         self._model.dataChanged.connect(self._on_check_changed)
         self._select_all_btn.clicked.connect(self.select_all_filtered)
         self._clear_sel_btn.clicked.connect(self.clear_selection)
+        self._table.doubleClicked.connect(self._on_double_click)
+        self._table.setToolTip("Tick events to plot them. Double-click one to open it in Block Annotator.")
+
+    def _on_double_click(self, index: QtCore.QModelIndex) -> None:
+        src = self._proxy.mapToSource(index)
+        record = self._model.record_at(src.row())
+        if record is not None and self._model.visible_column_keys()[src.column()] != SELECT_KEY:
+            self.open_requested.emit(record)
 
     def set_records(self, records: list[EventRecord]) -> None:
         self._model.set_records(records)

@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import argparse
+import html
 import os
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -44,7 +46,17 @@ from eye_tracking_system_tools.annotation.block_annotator.position_qc_review imp
     load_review,
     timeline_index_for_frame,
 )
+from eye_tracking_system_tools.annotation.block_annotator import detect
+from eye_tracking_system_tools.annotation.block_annotator.dialogs import (
+    EventTypesDialog,
+    SuggestionSettingsDialog,
+)
+from eye_tracking_system_tools.annotation.block_annotator.lanes import signal_lanes, type_color
+from eye_tracking_system_tools.annotation.block_annotator.manual import MANUAL
+from eye_tracking_system_tools.annotation.block_annotator.saccade_times import SaccadeCount
+from eye_tracking_system_tools.annotation.block_annotator.suggestion_store import SuggestionStore
 from eye_tracking_system_tools.annotation.block_annotator.timefmt import format_time
+from eye_tracking_system_tools.annotation.block_annotator.timeline import Lane, Mark, Timeline
 from eye_tracking_system_tools.annotation.block_annotator.trace_widget import TraceWidget
 from eye_tracking_system_tools.annotation.block_annotator.video_area import VideoArea
 from eye_tracking_system_tools.annotation.block_annotator.view_menu import (
@@ -68,6 +80,33 @@ def _ellipse_frame_col(df, preferred: str) -> str:
 
 def _frame_text(frame: int | None) -> str:
     return "none" if frame is None else str(frame)
+
+
+class SignalReader(QtCore.QThread):
+    """Reads the block's signals in the background, so opening a block does not wait for them."""
+
+    ready = QtCore.pyqtSignal(object)
+    saccades_ready = QtCore.pyqtSignal(object, str)  # times or None, and why there are none
+
+    def __init__(self, block_path: Path, parent=None):
+        super().__init__(parent)
+        self.block_path = Path(block_path)
+        self._saccades = SaccadeCount(self.block_path)
+
+    def run(self) -> None:
+        try:
+            signals = detect.read_signals(self.block_path)
+        except Exception as e:  # noqa: BLE001 - the window works without them; it says why
+            signals = detect.BlockSignals(missing={"suggestions": f"{type(e).__name__}: {e}"})
+        self.ready.emit(signals)
+        try:
+            self.saccades_ready.emit(*self._saccades.run())
+        except (OSError, ValueError) as e:
+            self.saccades_ready.emit(None, str(e))
+
+    def stop(self) -> None:
+        """Do not wait for the saccades: nobody needs them any more."""
+        self._saccades.stop()
 
 
 class StartupDialog(QtWidgets.QDialog):
@@ -156,6 +195,7 @@ class BlockAnnotatorWindow(QtWidgets.QMainWindow):
         block_path: Path | None = None,
         qc_review: Path | None = None,
         settings: QtCore.QSettings | None = None,
+        event_id: str | None = None,
     ):
         super().__init__()
         self._settings = settings or QtCore.QSettings(SETTINGS_ORG, SETTINGS_APP)
@@ -166,6 +206,16 @@ class BlockAnnotatorWindow(QtWidgets.QMainWindow):
         self._config_path = config_path
         self._session: BlockSession | None = None
         self._store: AnnotationStore | None = None
+        self._suggestion_store: SuggestionStore | None = None
+        self._signals: detect.BlockSignals | None = None
+        self._reader: SignalReader | None = None
+        self._old_readers: list[SignalReader] = []
+        self._lanes: list[Lane] = []
+        self._lanes_note = ""
+        self._loop: tuple[int, int] | None = None
+        self._speed_before_loop = 1.0
+        self._settings_dialog: SuggestionSettingsDialog | None = None
+        self._config_given = config_path is not None
         self._unsaved = False
         self._arena_index = 0
 
@@ -173,6 +223,7 @@ class BlockAnnotatorWindow(QtWidgets.QMainWindow):
         self._config = load_config(self._config_path, self._output_folder)
         if self._config_path is None:
             self._config_path = default_config_path(self._output_folder)
+        self._detect = detect.DetectSettings.from_dict(self._config.suggestions)
 
         self._playback = PlaybackController(self)
         self._settle = QtCore.QTimer(self, singleShot=True, interval=SETTLE_MS)
@@ -188,6 +239,8 @@ class BlockAnnotatorWindow(QtWidgets.QMainWindow):
             self.statusBar().showMessage(
                 "Use File → Open block to load data.", 0
             )
+        if event_id and not self._annotation.select(("event", event_id)):
+            self.statusBar().showMessage("That event is no longer in this block's annotations.", 10000)
 
     def _build_ui(self) -> None:
         central = QtWidgets.QWidget()
@@ -216,20 +269,26 @@ class BlockAnnotatorWindow(QtWidgets.QMainWindow):
         self._trace = TraceWidget()
         self._trace.set_active(False)
         root.addWidget(self._trace, stretch=1)
+        self._timeline = Timeline()
+        root.addWidget(self._timeline)
         root.addLayout(self._build_transport())
 
         file_menu = self.menuBar().addMenu("File")
         file_menu.addAction("Open block…", self._menu_open_block)
         file_menu.addAction("Change output folder…", self._menu_output_folder)
         file_menu.addAction("Open position QC review…", self._menu_open_qc_review)
-        file_menu.addSeparator()
-        file_menu.addAction("Add event type…", self._menu_add_event_type)
+        file_menu.addAction("Save now", self._annotation.save_now)
         file_menu.addSeparator()
         file_menu.addAction("Exit", self.close)
+
+        events_menu = self.menuBar().addMenu("Events")
+        events_menu.addAction("Edit event types…", self._menu_event_types)
+        events_menu.addAction("Suggestions…", self._menu_suggestions)
 
         self._view = ViewMenu(self.menuBar().addMenu("View"), self._settings, self)
 
         help_menu = self.menuBar().addMenu("Help")
+        help_menu.addAction("How to use…", self._show_manual)
         help_menu.addAction("Keyboard shortcuts…", self._show_keyboard_help)
 
         self._qc_panel = PositionQcPanel()
@@ -264,11 +323,11 @@ class BlockAnnotatorWindow(QtWidgets.QMainWindow):
         self._btn_step_fwd = button("1 ▶", "One frame forward (Right)", 48)
         self._btn_jump_fwd = button("▶▶", "Jump forward (Shift+Right)", 48)
 
-        self._slider = QtWidgets.QSlider(QtCore.Qt.Orientation.Horizontal)
-        self._slider.setMinimum(0)
-        self._slider.setMaximum(0)
-        row.addWidget(self._slider, stretch=1)
-
+        self._btn_previous = button("⏮ Prev", "Previous event or suggestion in the list (P)", 78)
+        self._btn_next = button("Next ⏭", "Next event or suggestion in the list (N)", 78)
+        self._btn_loop = button("⟳ Loop", "Play the selected one again and again, slowly (L)", 78)
+        self._btn_loop.setCheckable(True)
+        row.addStretch(1)
         self._hud = QtWidgets.QLabel("—")
         self._hud.setTextInteractionFlags(QtCore.Qt.TextInteractionFlag.TextSelectableByMouse)
         row.addWidget(self._hud)
@@ -301,8 +360,12 @@ class BlockAnnotatorWindow(QtWidgets.QMainWindow):
         self._btn_step_fwd.clicked.connect(self._step_forward_one)
         self._btn_jump_back.clicked.connect(self._step_back_jump)
         self._btn_jump_fwd.clicked.connect(self._step_forward_jump)
+        self._btn_previous.clicked.connect(lambda: self._annotation.go(-1))
+        self._btn_next.clicked.connect(lambda: self._annotation.go(+1))
+        self._btn_loop.clicked.connect(self._toggle_loop)
         self._speed.valueChanged.connect(self._playback.set_speed)
-        self._slider.valueChanged.connect(self._on_slider)
+        self._timeline.seek.connect(self._seek_ms)
+        self._timeline.mark_clicked.connect(self._annotation.select)
         self._playback.index_changed.connect(self._on_index)
         self._playback.playing_changed.connect(self._on_playing_changed)
         self._arena_combo.currentIndexChanged.connect(self._on_arena_changed)
@@ -313,6 +376,9 @@ class BlockAnnotatorWindow(QtWidgets.QMainWindow):
         self._annotation.save_requested.connect(self._on_save_requested)
         self._annotation.events_changed.connect(self._autosave)
         self._annotation.entered.connect(self._give_keys_back)
+        self._annotation.items_changed.connect(self._show_marks)
+        self._annotation.selected_changed.connect(self._timeline.set_selected)
+        self._annotation.said.connect(self._say)
         self._standard_layout()
         self._restore_layout()
         self._apply_view()
@@ -361,6 +427,9 @@ class BlockAnnotatorWindow(QtWidgets.QMainWindow):
             panel.set_show_annotations(view.is_on("tracked_pupil") and not reviewed)
             panel.set_display_limits(view.value("eye_max_width"), 0)
         self._arena_panel.set_display_limits(view.value("arena_max_width"), 0)
+        self._eye_plots.set_mirrored(
+            *({s: view.is_on(f"{s}_flip_{way}") for s in ("left", "right")} for way in "hv")
+        )
         self._eye_plots.set_half_window_ms(view.value("eye_plot_half_ms"))
         self._eye_plots.setVisible(view.is_on("eye_plots"))
         if view.is_on("oe_trace") == self._trace.isHidden():
@@ -404,17 +473,11 @@ class BlockAnnotatorWindow(QtWidgets.QMainWindow):
         else:
             self._btn_play.setText("▶ Play")
             self._btn_reverse_play.setText("◀ Rev")
-
-    def _on_slider(self, value: int) -> None:
-        self._playback.pause()
-        self._playback.set_index(value)
+            self._end_loop()
 
     def _on_index(self, index: int) -> None:
-        if self._qc_loop_wrap(index):
+        if self._qc_loop_wrap(index) or self._loop_wrap(index):
             return
-        self._slider.blockSignals(True)
-        self._slider.setValue(index)
-        self._slider.blockSignals(False)
         self._update_frame(moving=True)
         self._annotation.set_timeline_index(index)
 
@@ -448,6 +511,7 @@ class BlockAnnotatorWindow(QtWidgets.QMainWindow):
         ms = self._session.ms_at(i)
         self._trace.set_playhead_ms(ms)
         self._eye_plots.set_ms(ms)
+        self._timeline.set_ms(ms)
         self._hud.setText(
             f"<b>{format_time(ms, 2)}</b> of {format_time(self._session.ms_max, 0)}"
             f" &nbsp;({ms:.1f} ms)"
@@ -457,9 +521,161 @@ class BlockAnnotatorWindow(QtWidgets.QMainWindow):
             f"row {i} of {self._session.n - 1}  |  frames: arena {_frame_text(arena_f)}, "
             f"left {_frame_text(le_f)}, right {_frame_text(re_f)}"
         )
-        for panel, frame in zip(self._videos.panels(), (arena_f, le_f, re_f)):
-            panel.set_fast_scale(moving)
-            panel.show_frame(frame)
+        self._videos.show_frames((arena_f, le_f, re_f), fast=moving)
+
+    # ------------------------------------------------------------ timeline and suggestions
+    def _read_signals(self) -> None:
+        """Start reading the block's signals; the lanes and suggestions appear when it is done."""
+        self._signals, self._lanes, self._lanes_note = None, [], "Reading the block for the timeline…"
+        self._show_marks()
+        if self._reader is not None and self._reader.isRunning():
+            self._reader.stop()
+            self._old_readers.append(self._reader)  # still busy with the block before
+        self._old_readers = [r for r in self._old_readers if r.isRunning()]
+        self._reader = SignalReader(self._session.block_path, self)
+        self._reader.ready.connect(self._signals_ready)
+        self._reader.saccades_ready.connect(self._saccades_ready)
+        self._reader.start()
+
+    def _signals_ready(self, signals) -> None:
+        if self.sender() is not self._reader or self._session is None:
+            return  # another block was opened meanwhile
+        self._signals = signals
+        if self._settings_dialog is not None:
+            self._settings_dialog.set_signals(signals)
+        self._find_suggestions()
+
+    def _saccades_ready(self, times, why: str) -> None:
+        if self.sender() is not self._reader or self._signals is None:
+            return
+        self._signals.saccades_ms = times
+        if why:
+            self._signals.missing["saccades"] = why
+        self._make_lanes()
+        self._show_marks()
+
+    def _make_lanes(self) -> None:
+        self._lanes, self._lanes_note = signal_lanes(self._signals, self._detect, self._session.ms_max)
+
+    def _find_suggestions(self) -> None:
+        if self._signals is None or self._session is None:
+            return
+        self._make_lanes()
+        half = self._config.default_range_half_width_ms
+        self._annotation.set_found(detect.suggest(self._signals, self._detect, half))
+
+    def _show_marks(self) -> None:
+        """The lanes of the user's events and of what waits for review, above the others."""
+        types = self._config.event_types
+
+        def mark(item, thing, hollow):
+            what = thing.event_type or getattr(thing, "detector", "")
+            return Mark(
+                thing.start_ms, thing.end_ms, type_color(thing.event_type, types),
+                f"{what}, {format_time(thing.timepoint_ms, 2)}" + (f"\n{thing.note}" if thing.note else ""),
+                item, hollow,
+            )
+
+        events = [mark(("event", e.id), e, False) for e in self._annotation.events()]
+        waiting = [mark(("suggestion", s.key), s, True) for s in self._annotation.open_suggestions()]
+        lanes = [Lane("Events", events, tip="What you marked or accepted.")]
+        if waiting:
+            lanes.append(Lane("To review", waiting, tip="Suggestions: accept with A, reject with X."))
+        self._timeline.set_lanes(lanes + self._lanes, self._lanes_note)
+
+    def _say(self, text: str) -> None:
+        if text:
+            # A question stays until it is answered.
+            self.statusBar().showMessage(text, 0 if text.startswith("Which type?") else 6000)
+        else:
+            self.statusBar().clearMessage()
+
+    def _menu_suggestions(self) -> None:
+        if self._settings_dialog is not None:
+            self._settings_dialog.close()
+        dialog = SuggestionSettingsDialog(
+            self._signals, self._detect, self._config.default_range_half_width_ms,
+            self._config.event_types, self,
+        )
+        dialog.setAttribute(QtCore.Qt.WidgetAttribute.WA_DeleteOnClose)
+        dialog.changed.connect(self._change_suggestions)
+        dialog.destroyed.connect(lambda _=None, d=dialog: self._forget_dialog(d))
+        self._settings_dialog = dialog
+        dialog.show()
+
+    def _forget_dialog(self, dialog) -> None:
+        if self._settings_dialog is dialog:
+            self._settings_dialog = None
+
+    def _change_suggestions(self, settings: detect.DetectSettings, half_ms: float) -> None:
+        self._detect = settings
+        self._config.suggestions = settings.to_dict()
+        if half_ms != self._config.default_range_half_width_ms:
+            self._config.default_range_half_width_ms = half_ms
+            self._annotation.set_half_width(half_ms)
+        self._write_config()
+        self._find_suggestions()
+
+    def _write_config(self) -> bool:
+        try:
+            save_config(self._config_path, self._config)
+        except OSError as e:
+            self.statusBar().showMessage(
+                f"Could not write {self._config_path}: {e.strerror or e}", 15000
+            )
+            return False
+        return True
+
+    def _use_config(self) -> None:
+        """Another configuration is in force: types, lengths and thresholds follow it."""
+        self._detect = detect.DetectSettings.from_dict(self._config.suggestions)
+        if self._session is not None:
+            self._session.config = self._config
+            self._annotation.reload_event_types(self._config.event_types)
+            self._annotation.set_half_width(self._config.default_range_half_width_ms)
+        if self._settings_dialog is not None:
+            self._settings_dialog.close()
+        self._find_suggestions()
+
+    # ------------------------------------------------------------ loop
+    def _toggle_loop(self) -> None:
+        if self._loop is not None:
+            self._playback.pause()  # ends the loop
+            return
+        thing = self._annotation.selected()
+        if thing is None or self._session is None:
+            self._btn_loop.setChecked(False)
+            self._say("Select an event or a suggestion first (N, P, or click one).")
+            return
+        self._playback.pause()
+        axis, extra = self._session.ms_axis, self._detect.loop_extra_ms
+        first = int(np.searchsorted(axis, thing.start_ms - extra, side="left"))
+        last = int(np.searchsorted(axis, thing.end_ms + extra, side="right")) - 1
+        first = min(max(first, 0), self._session.n - 1)
+        last = min(max(last, first), self._session.n - 1)
+        if last <= first:
+            self._btn_loop.setChecked(False)
+            return
+        self._speed_before_loop = self._speed.value()
+        self._speed.setValue(self._detect.loop_speed)
+        self._playback.set_index(first)
+        self._playback.play(forward=True)
+        self._loop = (first, last)
+        self._btn_loop.setChecked(True)
+
+    def _end_loop(self) -> None:
+        if self._loop is None:
+            self._btn_loop.setChecked(False)
+            return
+        self._loop = None
+        self._btn_loop.setChecked(False)
+        self._speed.setValue(self._speed_before_loop)
+
+    def _loop_wrap(self, index: int) -> bool:
+        if self._loop is None or not self._playback.playing or self._loop[0] <= index <= self._loop[1]:
+            return False
+        self._playback.set_index(self._loop[0])
+        return True
 
     def _current_arena_path(self) -> Path | None:
         if self._session is None or not self._session.arena_videos:
@@ -526,10 +742,10 @@ class BlockAnnotatorWindow(QtWidgets.QMainWindow):
             )
             return
 
-        store = AnnotationStore(self._output_folder, session)
-        events = self._read_events(store)
-        if events is None:
+        files = self._open_files(self._output_folder, session)
+        if files is None:
             return
+        store, events, suggestion_store, kept = files
 
         if not session.arena_videos and not session.le_videos:
             QtWidgets.QMessageBox.warning(
@@ -545,13 +761,15 @@ class BlockAnnotatorWindow(QtWidgets.QMainWindow):
             )
 
         self._leave_qc_review()
+        self._playback.pause()
         self._session = session
-        self._store = store
+        self._store, self._suggestion_store = store, suggestion_store
         self._unsaved = False
         self._save_state.clear()
-        self._annotation.set_session(session, events)
+        self._annotation.set_session(session, events, kept)
+        self._timeline.set_range(session.ms_min, session.ms_max)
+        self._read_signals()
 
-        self._slider.setMaximum(max(0, session.n - 1))
         self._playback.set_fps(session.config.playback_fps)
         self._playback.set_timeline(session.n, session.ms_axis)
         self._trace.set_recording(
@@ -586,18 +804,23 @@ class BlockAnnotatorWindow(QtWidgets.QMainWindow):
             f"PETS Block Annotator — {session.animal_call} block {session.block_num}"
         )
 
-    def _read_events(self, store: AnnotationStore):
-        """The events in the store's file; None (after telling the user) if it cannot be read."""
-        try:
-            return store.load()
-        except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
-            QtWidgets.QMessageBox.critical(
-                self,
-                "Annotations",
-                f"Could not read the annotations in\n{store.path}\n\n{e}\n\n"
-                "Nothing was changed.",
-            )
-            return None
+    def _open_files(self, folder: Path, session: BlockSession):
+        """The block's two files in ``folder`` and what is in them; None (after telling the user)
+        if one cannot be read."""
+        stores = AnnotationStore(folder, session), SuggestionStore(folder, session)
+        out = []
+        for store in stores:
+            try:
+                out += [store, store.load()]
+            except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
+                QtWidgets.QMessageBox.critical(
+                    self,
+                    "Annotations",
+                    f"Could not read the annotations in\n{store.path}\n\n{e}\n\n"
+                    "Nothing was changed.",
+                )
+                return None
+        return out
 
     def _autosave(self) -> None:
         """Every mark, edit, delete and undo goes to the block's file right away."""
@@ -609,6 +832,10 @@ class BlockAnnotatorWindow(QtWidgets.QMainWindow):
         self._unsaved = True
         try:
             path = self._store.save(self._annotation.events())
+            record = self._annotation.record()
+            if record is not None or self._suggestion_store.path.exists():
+                empty = {"kept": [], "accepted": [], "to_review": []}
+                self._suggestion_store.save({"settings": self._detect.to_dict(), **(record or empty)})
         except OSError as e:
             self._save_state.setText(f"<b style='color:#c0392b'>NOT SAVED</b>: {e.strerror or e}")
             return False
@@ -662,54 +889,64 @@ class BlockAnnotatorWindow(QtWidgets.QMainWindow):
         if not self._ok_to_leave():
             return
         if self._session is not None:
-            store = AnnotationStore(folder, self._session)
-            found = store.path.exists()
+            files = self._open_files(folder, self._session)
+            if files is None:
+                return
+            store, events, suggestion_store, kept = files
+            found = store.path.exists() or suggestion_store.path.exists()
             if found:
-                events = self._read_events(store)
-                if events is None:
-                    return
-                self._annotation.set_session(self._session, events)
-            self._store, self._unsaved = store, False
+                self._annotation.set_session(self._session, events, kept)
+            self._store, self._suggestion_store, self._unsaved = store, suggestion_store, False
             self._save_state.clear()
             self._session.output_folder = folder
         self._output_folder = folder
-        ensure_config_template(folder)
+        if not self._config_given:
+            # That folder's own types and settings; a new folder goes on with the present ones.
+            self._config_path = default_config_path(folder)
+            if self._config_path.exists():
+                self._config = load_config(self._config_path, folder)
+            else:
+                self._write_config()
+            self._use_config()
         if self._session is None:
             return
         if found:
             self.statusBar().showMessage(
                 "This folder already has annotations for this block: showing those.", 10000
             )
-        elif self._annotation.events():
+        elif self._annotation.events() or self._annotation.record() is not None:
             self._save()
 
-    def _menu_add_event_type(self) -> None:
-        name, ok = QtWidgets.QInputDialog.getText(
-            self,
-            "Add event type",
-            "New event type name:",
-        )
-        if not ok:
-            return
-        name = name.strip()
-        if not name:
-            QtWidgets.QMessageBox.warning(
-                self, "Add event type", "Name cannot be empty."
+    def _menu_event_types(self) -> None:
+        dialog = EventTypesDialog(self._config.event_types, self)
+        if dialog.exec() == QtWidgets.QDialog.DialogCode.Accepted:
+            self._change_event_types(dialog.event_types(), dialog.renamed())
+
+    def _change_event_types(self, types: list[str], renamed: dict[str, str]) -> None:
+        used = {old: new for old, new in renamed.items() if old in self._annotation.event_types_used()}
+        self._config.event_types = list(types)
+        # A suggestion follows its type's new name.
+        names = {n: renamed[getattr(self._detect, n)] for n in ("touch_type", "detection_type")
+                 if getattr(self._detect, n) in renamed}
+        self._detect = replace(self._detect, **names)
+        self._config.suggestions = self._detect.to_dict()
+        self._annotation.reload_event_types(types)
+        saved = self._write_config()
+        if used:
+            button = QtWidgets.QMessageBox.StandardButton
+            lines = "\n".join(f"{old}  →  {new}" for old, new in used.items())
+            answer = QtWidgets.QMessageBox.question(
+                self, "Edit event types",
+                f"Events in this block have a type you renamed:\n\n{lines}\n\n"
+                "Rename these events too? Other blocks keep the old name.",
+                button.Yes | button.No, button.Yes,
             )
-            return
-        if not self._config.add_event_type(name):
-            QtWidgets.QMessageBox.warning(
-                self,
-                "Add event type",
-                f'"{name}" already exists in the event type list.',
-            )
-            return
-        save_config(self._config_path, self._config)
-        self._annotation.reload_event_types(self._config.event_types, select=name)
-        self.statusBar().showMessage(
-            f'Added event type "{name}" and saved to {self._config_path.name}.',
-            8000,
-        )
+            if answer == button.Yes:
+                self._annotation.rename_types(used)
+        self._find_suggestions()
+        self._annotation.refresh()
+        if saved:
+            self.statusBar().showMessage(f"Event types saved in {self._config_path.name}.", 8000)
 
     # ------------------------------------------------------------ position QC review
     def _menu_open_qc_review(self) -> None:
@@ -799,7 +1036,11 @@ class BlockAnnotatorWindow(QtWidgets.QMainWindow):
         return False
 
     def _qc_key(self, text: str, action) -> None:
-        """Review keys act only with a review open; typed into a text field, they stay text."""
+        """Review keys act only with a review open."""
+        self._typed_or(text, lambda: action() if self._qc_review is not None else None)
+
+    def _typed_or(self, text: str, action) -> None:
+        """A key typed into a text or number field stays text; elsewhere it acts."""
         w = QtWidgets.QApplication.focusWidget()
         if isinstance(w, QtWidgets.QLineEdit):
             w.insert(text)
@@ -807,8 +1048,7 @@ class BlockAnnotatorWindow(QtWidgets.QMainWindow):
         if isinstance(w, QtWidgets.QAbstractSpinBox):
             w.findChild(QtWidgets.QLineEdit).insert(text)
             return
-        if self._qc_review is not None:
-            action()
+        action()
 
     def _save_qc_decisions(self) -> None:
         if self._qc_review is not None and self._qc_review.counts()["pending"] < self._qc_review.n:
@@ -820,6 +1060,13 @@ class BlockAnnotatorWindow(QtWidgets.QMainWindow):
             return
         self._save_qc_decisions()
         self._save_layout()
+        self._playback.pause()
+        if self._settings_dialog is not None:
+            self._settings_dialog.close()
+        for reader in [*self._old_readers, self._reader]:
+            if reader is not None:
+                reader.stop()
+                reader.wait()  # a thread must not outlive its window
         super().closeEvent(event)
 
     def _video_keys(self) -> dict:
@@ -832,7 +1079,30 @@ class BlockAnnotatorWindow(QtWidgets.QMainWindow):
             key.Key_BraceRight: self._step_forward_jump,
             key.Key_R: self._toggle_reverse_play,
             key.Key_M: self._mark_event_shortcut,
+            key.Key_N: lambda: self._annotation.go(+1),
+            key.Key_P: lambda: self._annotation.go(-1),
+            key.Key_L: self._toggle_loop,
+            key.Key_A: self._annotation.accept,
+            key.Key_X: self._annotation.reject,
+            key.Key_I: lambda: self._annotation.set_edge("start"),
+            key.Key_O: lambda: self._annotation.set_edge("end"),
+            key.Key_T: self._annotation.wait_for_type,
         }
+
+    def _drive(self, slot) -> None:
+        """A letter key was pressed: from here on the keys drive the video, so a number that
+        follows (T, then 2) is not typed into the field that had the focus."""
+        if isinstance(QtWidgets.QApplication.focusWidget(), QtWidgets.QAbstractSpinBox):
+            self._give_keys_back()
+        slot()
+
+    def _number_key(self, digit: str) -> None:
+        """1 to 9 mark an event type; in Position QC review 1, 2, 3 and 0 decide there."""
+        if self._qc_review is not None:
+            if digit in DECISION_KEYS:
+                self._qc_panel.decide(DECISION_KEYS[digit])
+        elif digit != "0":
+            self._annotation.number(int(digit))
 
     def _setup_shortcuts(self) -> None:
         def bind(key, slot):
@@ -841,7 +1111,8 @@ class BlockAnnotatorWindow(QtWidgets.QMainWindow):
             sc.activated.connect(slot)
 
         for key, slot in self._video_keys().items():
-            bind(key, slot)
+            bind(key, lambda s=slot: self._drive(s))
+        bind(QtCore.Qt.Key.Key_Escape, self._annotation.stop_waiting)
         for field in self.centralWidget().findChildren(QtWidgets.QAbstractSpinBox):
             field.installEventFilter(self)
         bind("Left", self._step_back_one)
@@ -849,14 +1120,26 @@ class BlockAnnotatorWindow(QtWidgets.QMainWindow):
         bind("Shift+Left", self._step_back_jump)
         bind("Shift+Right", self._step_forward_jump)
         bind(QtGui.QKeySequence.StandardKey.Undo, self._annotation.undo)
-        for key, dec in DECISION_KEYS.items():
-            bind(key, lambda k=key, d=dec: self._qc_key(k, lambda: self._qc_panel.decide(d)))
+        for digit in "0123456789":
+            bind(digit, lambda d=digit: self._typed_or(d, lambda: self._number_key(d)))
         bind(QtCore.Qt.Key.Key_K, lambda: self._qc_key("k", self._qc_panel.toggle_keypoints))
         bind(QtCore.Qt.Key.Key_Comma, lambda: self._qc_key(",", lambda: self._qc_panel.step(-1)))
         bind(QtCore.Qt.Key.Key_Period, lambda: self._qc_key(".", lambda: self._qc_panel.step(+1)))
 
+    def _show_manual(self) -> None:
+        box = QtWidgets.QDialog(self)
+        box.setWindowTitle("How to use the Block Annotator")
+        box.resize(640, 640)
+        layout = QtWidgets.QVBoxLayout(box)
+        page = QtWidgets.QTextBrowser()
+        page.setHtml(MANUAL)
+        layout.addWidget(page)
+        box.setAttribute(QtCore.Qt.WidgetAttribute.WA_DeleteOnClose)
+        box.show()
+
     def _show_keyboard_help(self) -> None:
         jump = self._jump_step.value()
+        types = ", ".join(f"{i + 1} {html.escape(t)}" for i, t in enumerate(self._config.event_types[:9]))
         text = f"""<h3>Block Annotator — keyboard shortcuts</h3>
 <table>
 <tr><td><b>Space</b></td><td>Play / pause (forward)</td></tr>
@@ -864,8 +1147,18 @@ class BlockAnnotatorWindow(QtWidgets.QMainWindow):
 <tr><td><b>Left / Right</b> (or <b>[ / ]</b>)</td><td>One frame back / forward</td></tr>
 <tr><td><b>Shift+Left / Right</b> (or <b>{{ / }}</b>)</td>
 <td>Jump {jump} frames (the number is set beside the speed)</td></tr>
-<tr><td><b>M</b></td><td>Mark event (current type and range)</td></tr>
-<tr><td><b>Ctrl+Z</b> (Cmd+Z on Mac)</td><td>Undo the last mark, edit or delete</td></tr>
+<tr><td><b>N / P</b></td><td>Next / previous event or suggestion in the list</td></tr>
+<tr><td><b>L</b></td><td>Loop the selected one in slow motion; again to stop</td></tr>
+<tr><td colspan=2><i>Marking</i></td></tr>
+<tr><td><b>1 to 9</b></td><td>Mark that event type now: {types}</td></tr>
+<tr><td><b>M</b></td><td>Mark the type chosen in the list of types</td></tr>
+<tr><td><b>I / O</b></td><td>The selected one starts / ends now</td></tr>
+<tr><td><b>T</b>, then a number</td><td>Change the type of the selected one (Esc: leave it)</td></tr>
+<tr><td><b>Ctrl+Z</b> (Cmd+Z on Mac)</td><td>Undo the last mark, edit, delete or decision</td></tr>
+<tr><td colspan=2><i>Suggestions</i></td></tr>
+<tr><td><b>A</b></td><td>Accept the selected suggestion and go to the next. A lost pupil has no type:
+press its number after A</td></tr>
+<tr><td><b>X</b></td><td>Reject it and go to the next</td></tr>
 <tr><td colspan=2><i>Position QC review</i></td></tr>
 <tr><td><b>1 / 2 / 3</b></td><td>Keep original / take correction / remove the segment</td></tr>
 <tr><td><b>0</b></td><td>Back to pending</td></tr>
@@ -907,6 +1200,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=Path(default_output) if default_output else None,
         help="Annotation output folder",
     )
+    parser.add_argument("--event", default=None, help="Id of an annotated event to go to")
     parser.add_argument("--config", type=Path, default=None, help="Config YAML path")
     parser.add_argument(
         "--qc-review",
@@ -950,7 +1244,9 @@ def main(argv: list[str] | None = None) -> None:
 
     assert output_folder is not None and block_path is not None
 
-    win = BlockAnnotatorWindow(output_folder, config_path, block_path, qc_review=args.qc_review)
+    win = BlockAnnotatorWindow(
+        output_folder, config_path, block_path, qc_review=args.qc_review, event_id=args.event
+    )
     win.restore_window_size()
     win.show()
     sys.exit(app.exec())

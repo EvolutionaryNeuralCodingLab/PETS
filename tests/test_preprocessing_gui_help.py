@@ -33,9 +33,8 @@ STABLE_LABELS = [
 
 
 @pytest.fixture(scope="module")
-def qapp():
-    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
-    yield app
+def qapp(qapp_session):
+    return qapp_session
 
 
 # --- the manual -------------------------------------------------------------

@@ -17,8 +17,8 @@ from eye_tracking_system_tools.annotation.shared.models import BlockSession
 
 
 @pytest.fixture(scope="module")
-def app():
-    yield QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+def app(qapp_session):
+    return qapp_session
 
 
 class _Boxes(list):

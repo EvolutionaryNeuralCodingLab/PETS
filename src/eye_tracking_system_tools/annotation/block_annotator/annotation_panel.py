@@ -6,6 +6,7 @@ import copy
 
 from PyQt6 import QtCore, QtWidgets
 
+from eye_tracking_system_tools.annotation.block_annotator.timefmt import format_time
 from eye_tracking_system_tools.annotation.shared.models import (
     AnnotationEvent,
     BlockSession,
@@ -16,6 +17,7 @@ class AnnotationPanel(QtWidgets.QWidget):
     save_requested = QtCore.pyqtSignal()
     events_changed = QtCore.pyqtSignal()
     seek_requested = QtCore.pyqtSignal(float)
+    entered = QtCore.pyqtSignal()  # Enter was pressed in a field
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -25,34 +27,40 @@ class AnnotationPanel(QtWidgets.QWidget):
         self._current_index = 0
 
         layout = QtWidgets.QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
 
         type_row = QtWidgets.QHBoxLayout()
         self._type_combo = QtWidgets.QComboBox()
         self._half_width = QtWidgets.QDoubleSpinBox()
         self._half_width.setRange(0.0, 60000.0)
         self._half_width.setValue(100.0)
-        self._half_width.setSuffix(" ms ±")
+        self._half_width.setDecimals(1)
+        self._half_width.setPrefix("± ")
+        self._half_width.setSuffix(" ms")
+        self._half_width.setToolTip("How far a new event reaches before and after the moment you mark")
         type_row.addWidget(QtWidgets.QLabel("Type:"))
-        type_row.addWidget(self._type_combo)
+        type_row.addWidget(self._type_combo, stretch=1)
         type_row.addWidget(self._half_width)
         layout.addLayout(type_row)
 
-        btn_row = QtWidgets.QHBoxLayout()
+        btn_row = QtWidgets.QGridLayout()
         self._btn_mark = QtWidgets.QPushButton("Mark event")
         self._btn_delete = QtWidgets.QPushButton("Delete")
         self._btn_undo = QtWidgets.QPushButton("Undo")
         self._btn_undo.setEnabled(False)
         self._btn_save = QtWidgets.QPushButton("Save now")
-        btn_row.addWidget(self._btn_mark)
-        btn_row.addWidget(self._btn_delete)
-        btn_row.addWidget(self._btn_undo)
-        btn_row.addWidget(self._btn_save)
+        self._btn_mark.setToolTip("Mark the current moment (M)")
+        btn_row.addWidget(self._btn_mark, 0, 0)
+        btn_row.addWidget(self._btn_undo, 0, 1)
+        btn_row.addWidget(self._btn_delete, 1, 0)
+        btn_row.addWidget(self._btn_save, 1, 1)
         layout.addLayout(btn_row)
 
         self._list = QtWidgets.QListWidget()
         layout.addWidget(self._list, stretch=1)
 
         edit = QtWidgets.QFormLayout()
+        edit.setFieldGrowthPolicy(QtWidgets.QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
         self._edit_note = QtWidgets.QLineEdit()
         self._edit_start = QtWidgets.QDoubleSpinBox()
         self._edit_end = QtWidgets.QDoubleSpinBox()
@@ -74,6 +82,13 @@ class AnnotationPanel(QtWidgets.QWidget):
         self._edit_note.editingFinished.connect(self._apply_edit_to_selected)
         self._edit_start.editingFinished.connect(self._apply_edit_to_selected)
         self._edit_end.editingFinished.connect(self._apply_edit_to_selected)
+        for line in (
+            self._edit_note,
+            self._edit_start.lineEdit(),
+            self._edit_end.lineEdit(),
+            self._half_width.lineEdit(),
+        ):
+            line.returnPressed.connect(self.entered)
 
     def set_session(self, session: BlockSession, events: list[AnnotationEvent]) -> None:
         self._session = session
@@ -212,6 +227,7 @@ class AnnotationPanel(QtWidgets.QWidget):
             self._follow_time(ev)
             self._select(row)
         self._list.item(row).setText(self._label(ev))
+        self._list.item(row).setToolTip(self._tip(ev))
         self.events_changed.emit()
 
     def _follow_time(self, ev: AnnotationEvent) -> None:
@@ -224,9 +240,14 @@ class AnnotationPanel(QtWidgets.QWidget):
 
     @staticmethod
     def _label(ev: AnnotationEvent) -> str:
+        note = f"  ({ev.note})" if ev.note else ""
+        return f"{format_time(ev.timepoint_ms, 2)}  {ev.event_type}{note}"
+
+    @staticmethod
+    def _tip(ev: AnnotationEvent) -> str:
         return (
-            f"{ev.event_type} @ {ev.timepoint_ms:.1f} ms "
-            f"[{ev.start_ms:.0f}–{ev.end_ms:.0f}]"
+            f"{ev.timepoint_ms:.1f} ms, from {ev.start_ms:.1f} to {ev.end_ms:.1f} "
+            f"({ev.end_ms - ev.start_ms:.0f} ms long)"
         )
 
     def _refresh_list(self) -> None:
@@ -234,4 +255,5 @@ class AnnotationPanel(QtWidgets.QWidget):
         self._list.clear()
         for ev in self._events:
             self._list.addItem(self._label(ev))
+            self._list.item(self._list.count() - 1).setToolTip(self._tip(ev))
         self._list.blockSignals(False)

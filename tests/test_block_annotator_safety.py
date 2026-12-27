@@ -6,7 +6,7 @@ import pandas as pd
 import pytest
 
 pytest.importorskip("PyQt6")
-from PyQt6 import QtWidgets
+from PyQt6 import QtCore, QtWidgets
 
 from eye_tracking_system_tools.annotation.block_annotator import app as annotator_app
 from eye_tracking_system_tools.annotation.block_annotator.app import BlockAnnotatorWindow
@@ -78,7 +78,9 @@ def window(app, boxes, block, tmp_path, monkeypatch):
     made = []
 
     def make(out="out", which=block):
-        win = BlockAnnotatorWindow(tmp_path / out, None, which)
+        # own settings: a test never touches what the user chose in the real window
+        settings = QtCore.QSettings(str(tmp_path / "view.ini"), QtCore.QSettings.Format.IniFormat)
+        win = BlockAnnotatorWindow(tmp_path / out, None, which, settings=settings)
         made.append(win)
         return win
 

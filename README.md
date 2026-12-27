@@ -124,10 +124,11 @@ Every mark, edit, delete and undo is saved right away; the bottom right of the w
 
 ### Controls
 
-- Transport: play/pause, slider, step buttons; speed 0.25×–4× (slow motion advances every row; fast-forward may skip rows).
-- Keyboard: Space (play/pause), R (reverse play), `[` / `]` (step ±1 row), `{` / `}` (jump ±N rows), M (mark event), Ctrl+Z / Cmd+Z (undo). See **Help → Keyboard shortcuts** in the app.
-- Arena: dropdown selects one arena MP4; L/R panels support raw display flip (display only) or annotated ellipse overlay.
-- OE trace: stream dropdown (HS / ADC / AUX), downsample factor for overview plot, playhead synced to `ms_axis`.
+- **Videos:** the left eye on the left and the right eye on the right, above the arena. **Swap eyes** exchanges the two eyes on screen only; the data stay with their eye. Choose the arena camera above its video. Drag the lines between the parts to resize them.
+- **Eye plots:** sideways and up-down angle (`k_phi`, `k_theta`) and pupil diameter of both eyes around the current moment. The angles appear after the Kerr step; + is right and + is down in the unmirrored eye video.
+- **View menu:** swap eyes, tracked pupil, eye plots and the time they cover, mirroring, largest video size, the Open Ephys trace, and **Back to the standard layout**. These choices and the layout are remembered for you, on your computer.
+- **Playing:** play forwards or backwards, slider, step and jump buttons; speed 0.05×–4× (slow motion shows every row; fast-forward may skip rows).
+- **Keys:** Space (play/pause), R (backwards), Left / Right or `[` / `]` (one frame), Shift+Left / Right or `{` / `}` (jump), M (mark event), Ctrl+Z / Cmd+Z (undo). After typing in a field, press Enter to use the keys for the video again. See **Help → Keyboard shortcuts** in the app.
 
 ### Position QC review
 
@@ -136,7 +137,7 @@ Every mark, edit, delete and undo is saved right away; the bottom right of the w
 ### Tests
 
 ```bash
-pytest tests/test_block_annotator.py tests/test_block_annotator_safety.py tests/test_position_qc_review.py -q
+pytest tests/test_block_annotator.py tests/test_block_annotator_safety.py tests/test_block_annotator_window.py tests/test_position_qc_review.py -q
 ```
 
 ## Event Explorer GUI

@@ -12,14 +12,16 @@ copy, never at the original data. Tests that need it should request it; on
 machines without the sample data they will be skipped automatically so CI
 does not break.
 
-The ``qapp`` fixture provides a single :class:`QApplication` per test
-session so we can instantiate Qt widgets headlessly without ``pytest-qt``.
-If ``pytest-qt`` is installed pytest's own ``qtbot``/``qapp`` will still
-work; this fixture is for code paths that just need a live QApplication.
+The ``qapp_session`` fixture provides the one :class:`QApplication` of the
+test run, so we can instantiate Qt widgets headlessly without ``pytest-qt``.
+Every test that needs an application asks for it, and none makes its own: see
+the fixture for why. If ``pytest-qt`` is installed its own ``qtbot``/``qapp``
+will still work.
 """
 
 from __future__ import annotations
 
+import gc
 import os
 from pathlib import Path
 
@@ -148,15 +150,43 @@ def _nonblocking_message_boxes(monkeypatch):
         )
 
 
+_the_application = None  # held until the process ends, see qapp_session
+
+
 @pytest.fixture(scope="session")
 def qapp_session():
-    """Session-wide QApplication using the offscreen QPA when no display.
+    """The one QApplication of the whole test run, offscreen when not told otherwise.
 
-    This avoids spawning a window during CI. If pytest-qt is installed it
-    provides its own ``qapp`` -- we don't override that.
+    Never make a QApplication in a test or in a fixture of its own. When its
+    last reference goes, PyQt destroys every Qt object that Python made, also
+    the windows Python still holds. Menus and actions that Qt made for those
+    windows (all of pyqtgraph's plot menus) are then dead, but PyQt still has
+    them listed by address. A later widget that lands on such an address comes
+    back as the dead menu, and the run dies with a segmentation fault or bus
+    error in some unrelated test.
     """
+    global _the_application
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    from PyQt6 import QtWidgets
+    QtWidgets = pytest.importorskip("PyQt6.QtWidgets")
 
-    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
-    yield app
+    _the_application = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    return _the_application
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_protocol(item):
+    """Collect garbage after a GUI test, never during one.
+
+    A window a test is done with is full of reference cycles, so it stays until
+    the garbage collector runs. Left to itself that is at any moment: also while
+    Qt is laying out that same window, or while PyQt is in the middle of making
+    a widget for a later test. Both can crash.
+    """
+    if "qapp_session" not in item.fixturenames:
+        return (yield)
+    gc.disable()
+    try:
+        return (yield)
+    finally:
+        gc.enable()
+        gc.collect()

@@ -27,8 +27,8 @@ N = 300
 
 
 @pytest.fixture(scope="module")
-def app():
-    yield QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+def app(qapp_session):
+    return qapp_session
 
 
 @pytest.fixture(autouse=True)

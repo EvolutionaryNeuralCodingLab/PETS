@@ -12,16 +12,6 @@ import pytest
 pytest.importorskip("PyQt6")
 
 
-@pytest.fixture
-def qapp_session():
-    from PyQt6 import QtWidgets
-
-    app = QtWidgets.QApplication.instance()
-    if app is None:
-        app = QtWidgets.QApplication([])
-    yield app
-
-
 def test_tab_order_explore_before_saccades():
     from eye_tracking_system_tools.annotation.preprocessing_gui.app import _TAB_CLASSES
     from eye_tracking_system_tools.annotation.preprocessing_gui.tabs import (

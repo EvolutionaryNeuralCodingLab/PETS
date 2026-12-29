@@ -156,13 +156,9 @@ def test_snippet_frame_slice_synthetic():
 # ------------------------------------------------------------------ the window
 
 @pytest.fixture
-def explorer(tmp_path, monkeypatch):
-    pytest.importorskip("PyQt6")
-    from PyQt6 import QtWidgets
-
+def explorer(qapp_session, tmp_path, monkeypatch):
     from eye_tracking_system_tools.annotation.event_explorer import app as explorer_app
 
-    qt = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
     monkeypatch.setattr(explorer_app.EventExplorerWindow, "_preview_selection", lambda self: None)
     block = tmp_path / "PV_1" / "2026_01_01" / "block_001"
     block.mkdir(parents=True)
@@ -183,7 +179,7 @@ def explorer(tmp_path, monkeypatch):
     win = explorer_app.EventExplorerWindow([path], log_file=tmp_path / "log.txt")
     win.resize(1200, 800)
     win.show()
-    qt.processEvents()
+    qapp_session.processEvents()
     win.rewrite = write
     win.path = path
     yield win

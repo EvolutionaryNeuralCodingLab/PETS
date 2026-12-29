@@ -25,9 +25,8 @@ from eye_tracking_system_tools.annotation.launcher import (  # noqa: E402
 
 
 @pytest.fixture(scope="module")
-def qapp():
-    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
-    yield app
+def qapp(qapp_session):
+    return qapp_session
 
 
 @pytest.fixture(autouse=True)

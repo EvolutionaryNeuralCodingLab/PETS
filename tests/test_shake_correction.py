@@ -60,9 +60,7 @@ def test_a_moving_picture_is_fully_corrected(tmp_path, report):
 
     block.correct_jitter()
 
-    # The report starts one frame late, so leave out the frames around the move.
-    settled = np.r_[0:28, 32 : N - 2]
     for eye in ("le", "re"):
-        table = getattr(block, f"{eye}_df").iloc[settled]
+        table = getattr(block, f"{eye}_df")
         np.testing.assert_allclose(table["center_x_corrected"], PUPIL[0], atol=1)
         np.testing.assert_allclose(table["center_y_corrected"], PUPIL[1], atol=1)

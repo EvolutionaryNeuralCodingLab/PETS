@@ -3153,11 +3153,15 @@ class BlockSync:
         # NOTE: the report counts rows first, so its 'x_displacement' is the picture's vertical
         # shift and its 'y_displacement' the horizontal one. The names are kept because reports
         # already on disk use them; the axes are put right here.
+        # The report also starts at the video's second frame: its entry k belongs to frame k + 1.
+        # The 0 put in front moves every entry to its own frame; frame 0 has no entry and gets 0.
         # right eye:
-        rx_median_series = pd.Series(_scipy_signal().medfilt(self.re_jitter_dict['y_displacement'], kernel_size=13),
-                                     name='x_correction')
-        ry_median_series = pd.Series(_scipy_signal().medfilt(self.re_jitter_dict['x_displacement'], kernel_size=13),
-                                     name='y_correction')
+        rx_median_series = pd.Series(
+            np.r_[0.0, _scipy_signal().medfilt(self.re_jitter_dict['y_displacement'], kernel_size=13)],
+            name='x_correction')
+        ry_median_series = pd.Series(
+            np.r_[0.0, _scipy_signal().medfilt(self.re_jitter_dict['x_displacement'], kernel_size=13)],
+            name='y_correction')
         r_correction_df = pd.concat([ry_median_series, rx_median_series], axis=1)
         r_corrected = self.re_df[['Arena_TTL', 'R_eye_frame', 'center_y', 'center_x']].set_index('R_eye_frame').merge(
             r_correction_df,
@@ -3172,10 +3176,12 @@ class BlockSync:
         print('The right eye std of the Y coord was', np.std(r_corrected['center_y']))
         print('After correction it is:', np.std(r_corrected['center_y_corrected']))
         # left eye:
-        lx_median_series = pd.Series(_scipy_signal().medfilt(self.le_jitter_dict['y_displacement'], kernel_size=13),
-                                     name='x_correction')
-        ly_median_series = pd.Series(_scipy_signal().medfilt(self.le_jitter_dict['x_displacement'], kernel_size=13),
-                                     name='y_correction')
+        lx_median_series = pd.Series(
+            np.r_[0.0, _scipy_signal().medfilt(self.le_jitter_dict['y_displacement'], kernel_size=13)],
+            name='x_correction')
+        ly_median_series = pd.Series(
+            np.r_[0.0, _scipy_signal().medfilt(self.le_jitter_dict['x_displacement'], kernel_size=13)],
+            name='y_correction')
         l_correction_df = pd.concat([ly_median_series, lx_median_series], axis=1)
         l_corrected = self.le_df[['Arena_TTL', 'L_eye_frame', 'center_x', 'center_y']].set_index('L_eye_frame').merge(
             l_correction_df,

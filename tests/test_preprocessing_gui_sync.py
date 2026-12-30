@@ -144,7 +144,7 @@ def test_sync_tab_phase1_widgets_construct(qapp_session):
     assert tab._btn_export_final.text()
 
 
-def test_sync_tab_refresh_shift_label_uses_float_ticks(qapp_session):
+def test_sync_tab_shift_labels_say_how_many_frames(qapp_session):
     class _State:
         arena_grid_df = None
         final_sync_df = None
@@ -163,11 +163,10 @@ def test_sync_tab_refresh_shift_label_uses_float_ticks(qapp_session):
         final_sync_tol_frac = 0.9
 
     tab = SyncTab(_State(), _Cfg())
-    tab._left_shift.setValue(2)
-    tab._right_shift.setValue(-1)
-    tab._refresh_shift_ms_labels()
-    assert "~40.000 ms" in tab._left_shift_ms.text()
-    assert "~-20.000 ms" in tab._right_shift_ms.text()
+    tab._left_shift.setValue(40)
+    tab._right_shift.setValue(-10)
+    assert tab._left_shift_frames.text() == "2.0 frames"
+    assert tab._right_shift_frames.text() == "-0.5 frames"
 
 
 def test_load_eye_tracking_df_csv_drops_level_0(tmp_path):

@@ -191,14 +191,16 @@ def _load_arena_brightness(session, bs, block, state, config) -> None:
 
 def _load_simple_sync_left(session, bs, block, state, config) -> None:
     state.df_left_simple_sync = pd.read_csv(
-        block.analysis_path / "eye_left_simple_sync.csv"
+        block.analysis_path / "eye_left_simple_sync.csv", index_col="oe_sample"
     )
+    state.alignment = None  # this file holds the times before alignment
 
 
 def _load_simple_sync_right(session, bs, block, state, config) -> None:
     state.df_right_simple_sync = pd.read_csv(
-        block.analysis_path / "eye_right_simple_sync.csv"
+        block.analysis_path / "eye_right_simple_sync.csv", index_col="oe_sample"
     )
+    state.alignment = None
 
 
 def _load_blocksync_df(session, bs, block, state, config) -> None:

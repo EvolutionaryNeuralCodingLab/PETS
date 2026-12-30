@@ -125,6 +125,17 @@ def test_the_other_eye():
     assert at(m, 4000).other_eye == "not tracked"
 
 
+def test_a_saccade_in_one_eye_only_is_flagged_and_still_counted():
+    slow = [0.4] * 8
+    left, right, head = lizard([(3000, [], [6, 6], "LR"), (3500, [], [6, 6], "L"), (4000, [], [6, 6], "L"), (4500, [], slow, "L")])
+    right.loc[4001, ["k_phi", "k_theta", "center_x", "center_y"]] = np.nan
+    m, _ = kinds.find_and_name(left, right, head)
+    assert at(m, 3500).one_eye_only and at(m, 3500).kind == "saccade" and at(m, 3500).counted
+    assert not at(m, 3000).one_eye_only and not at(m, 3000, "R").one_eye_only
+    assert not at(m, 4000).one_eye_only  # nobody knows what the other eye did
+    assert m[m.one_eye_only].kind.eq("saccade").all()  # never a slow movement
+
+
 def test_a_hole_in_the_head_data_is_not_a_still_head():
     left, right, head = lizard([GAZE])
     keep = np.r_[0:2990, 3020:N]

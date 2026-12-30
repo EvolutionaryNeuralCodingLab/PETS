@@ -9,6 +9,7 @@ The kinds, in the order they are decided; the first that fits is the kind:
    head rotation data to say why.
 4. ``unclear``: goes back in the same way, but the head did not turn so as to explain it.
 5. ``saccade``: any other movement with a fast part. ``head`` says how it went with the head.
+   ``one_eye_only`` marks those during which the other eye was tracked and stood still.
 6. ``slow drift``: any other movement. It never crosses the threshold.
 
 Everything is decided from measurements that stay in the table, so a limit can change without
@@ -75,7 +76,7 @@ def add_before(movements: pd.DataFrame, settings: Settings | None = None) -> pd.
                 new["since_fast_ms"][r.Index] = r.before_ms - last.end_ms
                 new["turn_from_fast_deg"][r.Index] = _turn(r.direction_deg, last.direction_deg)
                 new["speed_over_fast"][r.Index] = r.top_speed_deg_s / last.top_speed_deg_s
-            if r.crosses_threshold and r.size_deg >= s.trust_limit_deg:
+            if r.crosses_threshold and r.size_deg >= s.trust_limit_fast_deg:
                 last = r
     return m.assign(**new)
 
@@ -113,7 +114,12 @@ def add_other_eye(movements: pd.DataFrame, traces: dict) -> pd.DataFrame:
 
 
 def decide(movements: pd.DataFrame, settings: Settings | None = None) -> pd.DataFrame:
-    """``kind``, ``why`` in words, and ``head``: with, against, across, still or unknown."""
+    """``kind``, ``why`` in words, and ``head``: with, against, across, still or unknown.
+
+    ``one_eye_only`` is a flag to check, not a verdict: such a saccade keeps its quality and is
+    counted. On three blocks the video confirmed 28 of 91 of them, against 95 to 99% of those in
+    both eyes, so most are tracking errors; but eyes that move separately look the same.
+    """
     s = settings or Settings()
     m = movements.copy()
     angle, known = m["angle_to_compensation_deg"], m["angle_to_compensation_deg"].notna()
@@ -144,6 +150,8 @@ def decide(movements: pd.DataFrame, settings: Settings | None = None) -> pd.Data
     ]
     m["kind"] = np.select([r[0] for r in rules], [r[1] for r in rules], "")
     m["why"] = np.select([r[0] for r in rules], [r[2] for r in rules], "")
+    if "other_eye" in m:
+        m["one_eye_only"] = (m["kind"] == "saccade") & (m["other_eye"] == "still")
     return m
 
 
@@ -157,7 +165,7 @@ def find_and_name(
     s = settings or Settings()
     movements, samples = find_block_movements(left, right, s)
     if movements.empty:
-        return movements.reindex(columns=["eye", "quality", "kind", "why", "head"]), samples
+        return movements.reindex(columns=["eye", "quality", "kind", "why", "head", "one_eye_only"]), samples
     traces = {"L": left, "R": right}
     m = add_before(add_head(movements, traces, head), s)
     return decide(add_other_eye(m, traces), s), samples

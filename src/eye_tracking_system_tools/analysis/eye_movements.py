@@ -16,16 +16,16 @@ Two tables come out:
   dip           the single slow frame inside a movement that was joined over it
   deceleration  still moving the same way, back under the threshold
   slow          any frame of a movement that never crosses the threshold
-  missing       the lost frame inside a movement that was bridged over it
   ============  ==============================================================
 
 A frame's speed is that of the step that *ends* on it. So the size is the position
 on the last frame minus the position on the ``before`` frame, and includes the first
 step. The ``before`` frame of one movement can be the last frame of the one before it.
 
-A lost frame has no position and no speed, and none is made up. When a single lost frame
-is crossed fast, in line with the movement around it, the movement is kept whole and marked
-``bridged``; the frame after the gap then carries the mean speed across it.
+A single lost frame between two tracked ones is filled by a straight line. A movement with
+such a frame is an ``interpolated`` event: its size holds, but its top speed is not measured
+(``top_speed_measured`` is false), and its samples say which frame was ``filled``. Longer gaps
+are never filled, and no movement crosses them.
 
 Speeds are in degrees per second of real video time. The eye cameras run at about
 62.4 frames a second while the synced table has 60 rows a second, so about one row in
@@ -55,6 +55,7 @@ class Settings:
     max_deceleration_frames: int | None = None  # None: as long as it keeps moving
     same_way_deg: float = 45.0
     noise_times: float = 3.0
+    least_speed_deg_s: float = 0.0
     cut_turn_deg: float = 90.0
     join_slow_frames: int = 1
     slow_window_frames: int = 5
@@ -63,11 +64,12 @@ class Settings:
     noise_window_s: float = 10.0
     noise_min_still_frames: int = 120
     still_margin_s: float = 0.25
-    bridge_in_line_deg: float = 60.0
-    near_gap_frames: int = 3
+    fill_lost_frames: int = 1
+    near_gap_frames: int = 1
     pupil_change_per_frame: float = 0.08
     undone_share: float = 0.5
     trust_limit_deg: float = 1.0
+    trust_limit_fast_deg: float = 1.5
     head_turns_deg: float = 0.5
     with_or_against_deg: float = 60.0
     compensation_least_share: float = 0.25
@@ -145,6 +147,14 @@ class _Steps:
         self.px = trace[["center_x", "center_y"]].to_numpy(float)[self.row]
         self.missing = np.isnan(self.pos[:, 0])
         self.n = len(self.row)
+        self.width = (
+            trace["pupil_diameter"].to_numpy(float)[self.row]
+            if "pupil_diameter" in trace
+            else np.full(self.n, np.nan)
+        )
+        usual = np.nanmedian(self.width) if np.isfinite(self.width).any() else np.nan
+        self.filled = np.zeros(self.n, dtype=bool)
+        self._fill(s)
 
         d_video = np.r_[np.nan, np.diff(self.video)]
         d_ms = np.r_[np.nan, np.diff(self.ms)]
@@ -163,7 +173,7 @@ class _Steps:
         self.known = np.isfinite(self.speed)
 
         margin = int(round(s.still_margin_s * 1000.0 / self.frame_ms))
-        self.still = ~_widen(~self.known | self.fast, margin)
+        self.still = ~_widen(~self.known | self.fast | self.filled, margin)
         self.step_noise = self._local_noise(self.per_frame, self.still, s)
 
         w = s.slow_window_frames
@@ -176,41 +186,22 @@ class _Steps:
         # net[i] belongs to the middle step of its window
         self.window_noise = np.r_[noise[w // 2 :], np.full(w // 2, noise[-1])]
 
-        width = (
-            trace["pupil_diameter"].to_numpy(float)[self.row]
-            if "pupil_diameter" in trace
-            else np.full(self.n, np.nan)
-        )
-        usual = np.nanmedian(width) if np.isfinite(width).any() else np.nan
         # change of the pupil's size on each step, per video frame, as a share of its usual size
-        self.pupil_change = np.abs(np.r_[np.nan, np.diff(width)]) / usual / self.frames
-        self.bridged = np.zeros(self.n, dtype=bool)
-        self._bridge(s, width, usual)
+        self.pupil_change = np.abs(np.r_[np.nan, np.diff(self.width)]) / usual / self.frames
 
-    def _bridge(self, s: Settings, width, usual) -> None:
-        """Single lost frames inside a fast movement: join the frames on both sides of them."""
+    def _fill(self, s: Settings) -> None:
+        """Lost frames in gaps of at most ``fill_lost_frames``: a straight line across, in real
+        video time. Only position and pupil size are made up, and only between tracked frames."""
         for i, j in _runs(self.missing):
-            if i != j or i < 2 or i + 2 >= self.n:
+            if j - i + 1 > s.fill_lost_frames or i == 0 or j + 1 >= self.n:
                 continue
-            across = self.pos[i + 1] - self.pos[i - 1]
-            frames = self.video[i + 1] - self.video[i - 1]
-            speed = float(np.hypot(*across)) / frames / (self.frame_ms / 1000.0)
-            if not speed > s.fast_deg_per_s:
-                continue
-            beside = [
-                k
-                for k in (i - 1, i + 2)
-                if self.known[k] and self.per_frame[k] > s.noise_times * self.step_noise[k]
-            ]
-            way = _angle(across)
-            if not beside or (_turn(self.angle[beside], way) > s.bridge_in_line_deg).any():
-                continue
-            self.bridged[i] = True
-            self.known[i : i + 2] = self.fast[i : i + 2] = True
-            self.angle[i : i + 2] = way
-            self.step[i + 1], self.frames[i + 1], self.speed[i + 1] = across, frames, speed
-            self.per_frame[i + 1] = speed * self.frame_ms / 1000.0
-            self.pupil_change[i + 1] = abs(width[i + 1] - width[i - 1]) / usual / frames
+            gap, ends = np.arange(i, j + 1), [i - 1, j + 1]
+            if np.isnan(self.video[gap]).any():
+                self.video[gap] = np.interp(self.ms[gap], self.ms[ends], self.video[ends])
+            for column in (*self.pos.T, *self.px.T, self.width):
+                column[gap] = np.interp(self.video[gap], self.video[ends], column[ends])
+            self.filled[gap] = True
+        self.missing &= ~self.filled
 
     def _local_noise(self, value, use, s: Settings) -> np.ndarray:
         x = pd.Series(np.where(use, value, np.nan))
@@ -272,6 +263,7 @@ def _extend(t: _Steps, s: Settings, i: int, way: int, stop: int, most: int | Non
             and not t.fast[k]
             and _turn(t.angle[k], direction) <= s.same_way_deg
             and t.per_frame[k] > s.noise_times * t.step_noise[k]
+            and t.speed[k] > s.least_speed_deg_s
         )
 
     most = t.n if most is None else most
@@ -372,7 +364,6 @@ def _roles(t: _Steps, p: dict) -> list[str]:
         "buildup" if i < p["a"]
         else "deceleration" if i > p["b"]
         else "dip" if i in p["dips"]
-        else "missing" if t.bridged[i]
         else "fast"
         for i in range(p["start"], p["end"] + 1)
     ]
@@ -432,12 +423,13 @@ def _tables(t: _Steps, parts: list[dict], scale: float, same_way_deg: float) -> 
             "since_last_ms": t.ms[before] - t.ms[last_end] if last_end is not None else np.nan,
             "frames_from_gap_before": gap_before,
             "frames_from_gap_after": gap_after,
-            "bridged": bool(t.bridged[frames].any()),
+            "interpolated": bool(t.filled[before : end + 1].any()),
+            "top_speed_measured": not t.filled[before : end + 1].any(),
             "top_pupil_change": _top(t.pupil_change[frames]),
             "left_after_one_frame": left,
         }
         for phase in PHASES:
-            mine = frames[(roles == phase) | (np.isin(roles, ("dip", "missing")) & (phase == "fast"))]
+            mine = frames[(roles == phase) | ((roles == "dip") & (phase == "fast"))]
             row[f"{phase}_frames"] = len(mine)
             row[f"{phase}_size_deg"] = (
                 float(np.hypot(*(t.pos[mine[-1]] - t.pos[mine[0] - 1]))) if len(mine) else 0.0
@@ -448,10 +440,6 @@ def _tables(t: _Steps, parts: list[dict], scale: float, same_way_deg: float) -> 
         for i, role in zip([before, *frames], ["before", *roles]):
             up = i in frames and t.fast[i] and (i == start or not t.fast[i - 1])
             down = i in frames and t.fast[i] and (i + 1 >= t.n or not t.fast[i + 1])
-            if t.bridged[i]:  # it has no speed, so the crossing is marked on the frame after
-                up = down = False
-            elif t.bridged[i - 1] and i > start:
-                up = up or i - 1 == start or not t.fast[i - 2]
             samples.append(
                 {
                     "movement": number,
@@ -459,6 +447,7 @@ def _tables(t: _Steps, parts: list[dict], scale: float, same_way_deg: float) -> 
                     "video_frame": t.video[i],
                     "ms": t.ms[i],
                     "role": role,
+                    "filled": bool(t.filled[i]),
                     # the step into the 'before' frame is not part of this movement
                     "speed_deg_s": t.speed[i],
                     "crosses_up": bool(up and not (i == p["a"] and p["cut_start"])),
@@ -522,7 +511,9 @@ def set_aside(movements: pd.DataFrame, settings: Settings | None = None) -> pd.D
     m["undoes_the_last"] = by_eye["undone"].shift(1, fill_value=False) & (
         by_eye["end_row"].shift(1) == m["before_row"]
     )
-    m["below_trust_limit"] = m["size_deg"] < s.trust_limit_deg
+    # tracking makes one-frame jumps, so a small fast one is worth less than a small slow one
+    fast = m["crosses_threshold"].astype(bool)
+    m["below_trust_limit"] = m["size_deg"] < np.where(fast, s.trust_limit_fast_deg, s.trust_limit_deg)
 
     tests = {
         "near_gap": ("artifact", "lost frame beside it"),

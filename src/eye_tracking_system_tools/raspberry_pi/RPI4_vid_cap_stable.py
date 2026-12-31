@@ -6,8 +6,14 @@ and HDMI preview window.
 
 Usage:
   python3 capture_with_prev.py \
-      --framerate 30.0 --name session_name --quality 23 -t 10 --preview \
-      [--auto-exposure|-ae] [--exposure-time|-et 10000] [--iso 200]
+      --framerate 30.0 --name session_name -t 10 --preview \
+      [--quality 16] [--auto-exposure|-ae] [--exposure-time|-et 10000] [--iso 200]
+
+--quality is the H.264 quantiser (QP): 1 is best and largest, 51 worst and smallest. Earlier
+versions of this script saved it in _info.json but never applied it: picamera2 chose a bitrate by
+itself, which came out near QP 16 on one eye's Pi and 20 to 21 on the other's. The default, 16,
+gives both eyes the better of the two. What the encoder really uses is printed, and saved in
+_info.json as encoder_qp and encoder_bitrate.
 """
 import argparse
 import signal
@@ -60,6 +66,25 @@ def status_reporter(start_time: float):
         fps = frame_counter / elapsed if elapsed > 0 else 0.0
         print(f"[STATUS] Elapsed: {elapsed:.1f}s | Frames: {frame_counter} | FPS: {fps:.2f}")
 
+# Encoder
+def make_encoder(quality):
+    """Encoder at a fixed QP. Stops here, before anything is recorded, if that cannot be set."""
+    if not 1 <= quality <= 51:
+        raise SystemExit("--quality must be between 1 (best) and 51 (worst). Nothing was recorded.")
+    try:
+        return H264Encoder(qp=quality)
+    except TypeError as e:
+        raise SystemExit(f"This picamera2 cannot set --quality ({e}). Update picamera2. "
+                         "Nothing was recorded.")
+
+def encoder_settings(encoder):
+    """What the encoder really uses. Read after it started: only then is the bitrate chosen."""
+    return {
+        "encoder": type(encoder).__name__,
+        "encoder_qp": getattr(encoder, "qp", None),
+        "encoder_bitrate": getattr(encoder, "bitrate", None),
+    }
+
 # Main Recording Routine
 def run_recording(
     framerate: float,
@@ -72,6 +97,7 @@ def run_recording(
     iso: int | None,
 ):
     print(f"run_recording: fps={framerate}, name={name}, quality={quality}, duration={duration}, preview={preview_requested}")
+    encoder = make_encoder(quality)
     # Prepare output dirs
     session_dir = Path("./RPiCameraVideos") / name
     session_dir.mkdir(parents=True, exist_ok=True)
@@ -132,16 +158,10 @@ def run_recording(
     start_time = time.monotonic()
     threading.Thread(target=status_reporter, args=(start_time,), daemon=True).start()
 
-    # Encoder
-    try:
-        encoder = H264Encoder(quality=quality)
-    except TypeError:
-        encoder = H264Encoder()
-    print(f"Encoder: {encoder}")
-
     # Start recording
     picam2.start_recording(encoder, h264_path)
-    print("Recording started")
+    used = encoder_settings(encoder)
+    print(f"Recording started. Encoder really uses: {used}")
 
     # Run until done or interrupted
     try:
@@ -173,7 +193,8 @@ def run_recording(
             "start_time": start_time,
             "preview": preview_requested,
             "auto_exposure": auto_exposure,
-            "frames_recorded": frame_counter
+            "frames_recorded": frame_counter,
+            **used
         }
         with open(info_path, 'w') as f:
             json.dump(info, f, indent=2)
@@ -191,8 +212,8 @@ if __name__ == "__main__":
                         help="Target recording frame rate (fps)")
     parser.add_argument("--name", type=str, default="video",
                         help="Session name (folder & file prefix)")
-    parser.add_argument("--quality", type=int, default=23,
-                        help="Encoder quality parameter, if supported")
+    parser.add_argument("--quality", type=int, default=16,
+                        help="H.264 QP, 1 (best, largest) to 51 (worst, smallest)")
     parser.add_argument("-t", "--time", type=float, default=10.0,
                         help="Duration (s); -1 for infinite")
     parser.add_argument("--preview", action="store_true",

@@ -67,16 +67,21 @@ Lines up the eye cameras, the arena camera and the Open Ephys recording on one t
 **2. Arena grid + simple sync**
 
 - **Build arena grid:** the 60 Hz master timeline.
-- **Build simple sync:** matches every eye frame to Open Ephys time.
+- **Build simple sync:** gives every eye frame its Open Ephys time and aligns both eyes automatically. It measures each eye camera's delay from the LED blinks and removes it. It stops if the left and right camera signals are crossed; exchange them in **Manual TTL mapping…** and build again.
 
 **3. Shift correction + insertion**
 
-- **Open shift plot in browser:** slide each eye until its LED blinks line up, then type the shifts into **Left/Right shift** and press **Apply shifts**. The GUI's sign is the opposite of the browser slider's.
+- The box shows what was measured for each eye: the delay in ms, how many blinks it rests on, and how well they agree. Lines with **!** need your attention.
+- **Check in the plot (browser):** the dark dips should sit on the green bands (LEDs off). A few ms beside is normal, because the camera reads the picture from top to bottom.
+- If they do not fit, move the sliders in the plot until they do, type the same numbers into **Move left/right eye by** and press **Apply shifts by hand**. Positive is later.
+- **Align automatically** starts afresh and undoes what you did by hand.
 - **Frame insertion (advanced)** adds duplicated frames where the camera dropped some. Use it only when you can trace a drift to dropped frames.
 
 **4. Final merge + verify + export**
 
 - **Build final sync df** → **Verify final df** (match percentages) → **Export final_sync_df.csv**.
+- The export also writes `analysis/frame_times/`: every frame of each eye video and of the arena video with its own Open Ephys time, and `alignment.json` with how the eyes were aligned. An earlier folder is moved aside.
+- The box also says how the arena pictures were timed (the end of each camera pulse plus half the exposure) and whether that fits the LED blinks seen by the top camera. Lines with **!** need your attention: look at them before using arena times.
 
 **5. DLC + jitter + finalize**
 

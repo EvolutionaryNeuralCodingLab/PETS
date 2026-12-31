@@ -78,6 +78,7 @@ class GuiState:
     # Cached pipeline artefacts for the current block (cleared when block changes).
     df_left_simple_sync: Any = None
     df_right_simple_sync: Any = None
+    alignment: Any = None  # report of the eye cameras' alignment (frame_times.align_eyes)
     arena_grid_df: Any = None
     final_sync_df: Any = None
 
@@ -91,6 +92,7 @@ class GuiState:
     def clear_cached_artefacts(self) -> None:
         self.df_left_simple_sync = None
         self.df_right_simple_sync = None
+        self.alignment = None
         self.arena_grid_df = None
         self.final_sync_df = None
 

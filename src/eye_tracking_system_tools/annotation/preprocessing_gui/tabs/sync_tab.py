@@ -58,9 +58,22 @@ from eye_tracking_system_tools.preprocessing.noise_epochs import (
     list_categories,
     read_noise_epochs,
 )
+from eye_tracking_system_tools.preprocessing.arena_times import (
+    arena_times,
+    check_arena_leds,
+    describe_arena,
+)
 from eye_tracking_system_tools.preprocessing.block_sync_core import (
     drop_pandas_index_artifact_columns,
     load_eye_tracking_df_csv,
+)
+from eye_tracking_system_tools.preprocessing.frame_times import (
+    add_by_hand,
+    add_note,
+    align_eyes,
+    describe_alignment,
+    shift_eye_df_by_ms,
+    write_frame_times,
 )
 from eye_tracking_system_tools.preprocessing.notebook_helpers import (
     build_arena_grid_df,
@@ -72,7 +85,6 @@ from eye_tracking_system_tools.preprocessing.notebook_helpers import (
     insert_dup_by_oe_sample,
     insert_dup_by_pos,
     load_final_sync_df,
-    shift_eye_df_by_index,
     simple_sync_build,
     verify_final_df_against_sources,
 )
@@ -244,43 +256,51 @@ class SyncTab(BaseTab):
         layout = QtWidgets.QVBoxLayout(w)
 
         info = QtWidgets.QLabel(
-            "Use browser Bokeh slider plot to discover shifts. "
-            "GUI shift values are the inverse of Bokeh slider values."
+            "Build simple sync aligns the eyes automatically, from the LED blinks. "
+            "Check the result in the plot: the dark dips should sit on the green bands. "
+            "Correct by hand only if they do not."
         )
         info.setWordWrap(True)
         layout.addWidget(info)
 
+        self._alignment_text = QtWidgets.QPlainTextEdit()
+        self._alignment_text.setReadOnly(True)
+        self._alignment_text.setMaximumHeight(150)
+        layout.addWidget(self._alignment_text)
+
         row = QtWidgets.QHBoxLayout()
-        self._btn_open_shift = QtWidgets.QPushButton("Open shift plot in browser")
+        self._btn_align = QtWidgets.QPushButton("Align automatically")
+        self._btn_align.setToolTip(
+            "Measure each eye camera's delay from the LED blinks and remove it. "
+            "Starts afresh: undoes shifts and insertions made by hand."
+        )
+        self._btn_open_shift = QtWidgets.QPushButton("Check in the plot (browser)")
+        row.addWidget(self._btn_align)
         row.addWidget(self._btn_open_shift)
         layout.addLayout(row)
 
         form = QtWidgets.QFormLayout()
-        self._left_shift = QtWidgets.QSpinBox()
-        self._left_shift.setRange(-2000, 2000)
-        self._right_shift = QtWidgets.QSpinBox()
-        self._right_shift.setRange(-2000, 2000)
-        self._left_shift_ms = QtWidgets.QLabel("~0 ms")
-        self._right_shift_ms = QtWidgets.QLabel("~0 ms")
-        left_wrap = QtWidgets.QWidget()
-        lr = QtWidgets.QHBoxLayout(left_wrap)
-        lr.setContentsMargins(0, 0, 0, 0)
-        lr.addWidget(self._left_shift)
-        lr.addWidget(self._left_shift_ms)
-        right_wrap = QtWidgets.QWidget()
-        rr = QtWidgets.QHBoxLayout(right_wrap)
-        rr.setContentsMargins(0, 0, 0, 0)
-        rr.addWidget(self._right_shift)
-        rr.addWidget(self._right_shift_ms)
-        form.addRow("Left shift (ticks):", left_wrap)
-        form.addRow("Right shift (ticks):", right_wrap)
+        for side in ("left", "right"):
+            spin = QtWidgets.QDoubleSpinBox()
+            spin.setRange(-60000.0, 60000.0)
+            spin.setDecimals(1)
+            spin.setSuffix(" ms")
+            frames = QtWidgets.QLabel("0 frames")
+            wrap = QtWidgets.QWidget()
+            line = QtWidgets.QHBoxLayout(wrap)
+            line.setContentsMargins(0, 0, 0, 0)
+            line.addWidget(spin)
+            line.addWidget(frames)
+            form.addRow(f"Move {side} eye by:", wrap)
+            setattr(self, f"_{side}_shift", spin)
+            setattr(self, f"_{side}_shift_frames", frames)
         layout.addLayout(form)
 
         row2 = QtWidgets.QHBoxLayout()
-        self._btn_apply_shifts = QtWidgets.QPushButton("Apply shifts")
-        self._btn_preview_applied = QtWidgets.QPushButton("Preview applied in browser")
+        self._btn_apply_shifts = QtWidgets.QPushButton("Apply shifts by hand")
+        self._btn_apply_shifts.setToolTip("Positive is later, as in the plot's sliders.")
         row2.addWidget(self._btn_apply_shifts)
-        row2.addWidget(self._btn_preview_applied)
+        row2.addStretch(1)
         layout.addLayout(row2)
 
         self._advanced_box = QtWidgets.QGroupBox("Frame insertion (advanced)")
@@ -306,10 +326,10 @@ class SyncTab(BaseTab):
 
         self._btn_open_shift.clicked.connect(self._run_open_shift_plot)
         self._btn_apply_shifts.clicked.connect(self._run_apply_shifts)
-        self._btn_preview_applied.clicked.connect(self._run_preview_applied)
+        self._btn_align.clicked.connect(self._run_align)
         self._btn_apply_insertions.clicked.connect(self._run_apply_insertions)
-        self._left_shift.valueChanged.connect(self._refresh_shift_ms_labels)
-        self._right_shift.valueChanged.connect(self._refresh_shift_ms_labels)
+        self._left_shift.valueChanged.connect(self._refresh_shift_labels)
+        self._right_shift.valueChanged.connect(self._refresh_shift_labels)
         return w
 
     def _build_verify_panel(self) -> QtWidgets.QWidget:
@@ -501,6 +521,7 @@ class SyncTab(BaseTab):
         self._vid_inds_right = None
         self._btn_export_final.setEnabled(False)
         self._btn_apply_jitter.setEnabled(False)
+        self._refresh_alignment()
         if block is None:
             self._block_info.setText("No block loaded")
             self._status("No block loaded.")
@@ -779,6 +800,11 @@ class SyncTab(BaseTab):
             self._stack.setCurrentIndex(0)
             return
         self._stack.setCurrentIndex(row)
+        self._refresh_alignment()
+
+    def _after_load_artifacts(self, report) -> None:
+        super()._after_load_artifacts(report)
+        self._refresh_alignment()
 
     def _ensure_led_ready_to_leave_prepare(self) -> bool:
         """Return True if LED_driver is ready; otherwise warn and optionally open the LED dialog."""
@@ -1002,19 +1028,56 @@ class SyncTab(BaseTab):
         def _do():
             b = self._require_blocksync()
             self._sanitize_blocksync_artifacts(b)
-            df_l, df_r = simple_sync_build(b, export=True)
-            self._state.df_left_simple_sync = df_l
-            self._state.df_right_simple_sync = df_r
+            df_l, df_r = self._align()
+            simple_sync_build(b, export=True)  # the times before alignment, kept on disk
             left_tick = describe_eye_tick(df_l)
             right_tick = describe_eye_tick(df_r)
             self._simple_sync_summary.setPlainText(
                 f"Left rows: {len(df_l)} | tick_ms~ {left_tick:.4f}\n"
                 f"Right rows: {len(df_r)} | tick_ms~ {right_tick:.4f}\n"
                 f"Left fps_est~ {1000.0 / left_tick:.4f}\n"
-                f"Right fps_est~ {1000.0 / right_tick:.4f}"
+                f"Right fps_est~ {1000.0 / right_tick:.4f}\n"
+                + describe_alignment(self._state.alignment)
             )
-            self._refresh_shift_ms_labels()
-        self._run_guarded(_do, "Built simple sync dataframes.")
+        self._run_guarded(_do, "Built simple sync and aligned the eyes. Check it on page 3.")
+
+    def _align(self) -> tuple:
+        """Fresh tables, aligned from the LED blinks. Leaves nothing behind when it stops."""
+        b = self._require_blocksync()
+        self._set_simple_sync(None, None, None)
+        typed_in = load_led_manual_replacement(b.block_path, getattr(b, "oe_dirname", None))
+        df_l, df_r, report = align_eyes(b, use_leds=typed_in is None)
+        self._set_simple_sync(df_l, df_r, report)
+        return df_l, df_r
+
+    def _run_align(self) -> None:
+        self._run_guarded(self._align, "Aligned the eyes from the LED blinks.")
+
+    def _set_simple_sync(self, df_l, df_r, report) -> None:
+        """New eye tables: a final table built from the earlier ones no longer holds."""
+        self._state.df_left_simple_sync = df_l
+        self._state.df_right_simple_sync = df_r
+        self._state.alignment = report
+        self._state.final_sync_df = None
+        self._verify_result = None
+        self._verify_text.clear()
+        self._btn_export_final.setEnabled(False)
+        self._refresh_alignment()
+
+    def _require_aligned(self) -> None:
+        if getattr(self._state, "alignment", None) is None:
+            raise RuntimeError(
+                "The eyes are not aligned yet. Press Align automatically on page 3, "
+                "or shift them there by hand."
+            )
+
+    def _refresh_alignment(self) -> None:
+        have = getattr(self._state, "df_left_simple_sync", None) is not None
+        report = getattr(self._state, "alignment", None)
+        self._alignment_text.setPlainText(
+            describe_alignment(report) if have else "Build simple sync first."
+        )
+        self._refresh_shift_labels()
 
     def _require_simple_sync(self) -> tuple:
         if self._state.df_left_simple_sync is None or self._state.df_right_simple_sync is None:
@@ -1028,31 +1091,29 @@ class SyncTab(BaseTab):
             open_shift_plot(b, df_l, df_r, show_led=True)
         self._run_guarded(_do, "Opened shift plot in browser.")
 
-    def _refresh_shift_ms_labels(self) -> None:
-        if self._state.df_left_simple_sync is None or self._state.df_right_simple_sync is None:
-            self._left_shift_ms.setText("~? ms")
-            self._right_shift_ms.setText("~? ms")
-            return
-        l_tick = describe_eye_tick(self._state.df_left_simple_sync)
-        r_tick = describe_eye_tick(self._state.df_right_simple_sync)
-        self._left_shift_ms.setText(f"~{self._left_shift.value() * l_tick:.3f} ms")
-        self._right_shift_ms.setText(f"~{self._right_shift.value() * r_tick:.3f} ms")
+    def _refresh_shift_labels(self) -> None:
+        for side in ("left", "right"):
+            df = getattr(self._state, f"df_{side}_simple_sync", None)
+            text = "? frames"
+            if df is not None:
+                text = f"{getattr(self, f'_{side}_shift').value() / describe_eye_tick(df):.1f} frames"
+            getattr(self, f"_{side}_shift_frames").setText(text)
 
     def _run_apply_shifts(self) -> None:
         def _do():
-            df_l, df_r = self._require_simple_sync()
-            # Per notebook convention: GUI input is inverse to plot slider values.
-            self._state.df_left_simple_sync = shift_eye_df_by_index(df_l, -int(self._left_shift.value()))
-            self._state.df_right_simple_sync = shift_eye_df_by_index(df_r, -int(self._right_shift.value()))
-            self._refresh_shift_ms_labels()
-        self._run_guarded(_do, "Applied index shifts to simple-sync dataframes.")
-
-    def _run_preview_applied(self) -> None:
-        def _do():
             b = self._require_blocksync()
             df_l, df_r = self._require_simple_sync()
-            open_shift_plot(b, df_l, df_r, show_led=True)
-        self._run_guarded(_do, "Opened preview for shifted traces.")
+            left, right = self._left_shift.value(), self._right_shift.value()
+            fs = float(b.sample_rate)
+            self._set_simple_sync(
+                shift_eye_df_by_ms(df_l, left, fs),
+                shift_eye_df_by_ms(df_r, right, fs),
+                add_by_hand(getattr(self._state, "alignment", None), left, right),
+            )
+            # Back to 0, so that a second press does not move the eyes twice.
+            self._left_shift.setValue(0.0)
+            self._right_shift.setValue(0.0)
+        self._run_guarded(_do, "Moved the eyes by hand.")
 
     def _run_apply_insertions(self) -> None:
         def _do():
@@ -1066,20 +1127,26 @@ class SyncTab(BaseTab):
             dup = self._insert_dup.currentText()
             if eye == "left":
                 if mode == "pos":
-                    self._state.df_left_simple_sync = insert_dup_by_pos(df_l, positions, duplicate=dup)
+                    df_l = insert_dup_by_pos(df_l, positions, duplicate=dup)
                 else:
-                    self._state.df_left_simple_sync = insert_dup_by_oe_sample(df_l, positions, duplicate=dup)
+                    df_l = insert_dup_by_oe_sample(df_l, positions, duplicate=dup)
             else:
                 if mode == "pos":
-                    self._state.df_right_simple_sync = insert_dup_by_pos(df_r, positions, duplicate=dup)
+                    df_r = insert_dup_by_pos(df_r, positions, duplicate=dup)
                 else:
-                    self._state.df_right_simple_sync = insert_dup_by_oe_sample(df_r, positions, duplicate=dup)
+                    df_r = insert_dup_by_oe_sample(df_r, positions, duplicate=dup)
+            self._set_simple_sync(
+                df_l, df_r,
+                add_note(getattr(self._state, "alignment", None), eye,
+                         f"{len(positions)} frame(s) inserted by hand"),
+            )
         self._run_guarded(_do, "Applied manual frame insertions.")
 
     def _run_build_final_df(self) -> None:
         def _do():
             b = self._require_blocksync()
             df_l, df_r = self._require_simple_sync()
+            self._require_aligned()
             final_df = build_final_sync_df_merge_nearest(
                 b,
                 df_l,
@@ -1129,8 +1196,21 @@ class SyncTab(BaseTab):
             b = self._require_blocksync()
             if self._state.final_sync_df is None:
                 raise RuntimeError("Build final sync df first.")
+            df_l, df_r = self._require_simple_sync()
+            self._require_aligned()
             export_final_sync_df(b, self._state.final_sync_df, overwrite=True)
-        self._run_guarded(_do, "Exported final sync CSV files.")
+            report = dict(self._state.alignment)
+            arena, arena_report = arena_times(b)
+            try:
+                report["arena_leds"] = check_arena_leds(b, arena)
+            except Exception as e:  # the check is extra: never lose the export for it
+                report["arena_leds"] = {"status": "not checked", "why": str(e)}
+            folder = write_frame_times(b, df_l, df_r, report)
+            self._verify_text.appendPlainText(
+                f"Every frame's own time: {folder}\n"
+                f"{describe_arena(arena_report, report['arena_leds'])}"
+            )
+        self._run_guarded(_do, "Exported the final sync and frame-time files.")
 
     def _phase2_action_buttons(self) -> list[QtWidgets.QPushButton]:
         return [
@@ -1154,7 +1234,7 @@ class SyncTab(BaseTab):
             self._btn_build_simple_sync,
             self._btn_open_shift,
             self._btn_apply_shifts,
-            self._btn_preview_applied,
+            self._btn_align,
             self._btn_apply_insertions,
             self._btn_build_final,
             self._btn_verify_final,

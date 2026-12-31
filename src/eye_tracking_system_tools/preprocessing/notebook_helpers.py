@@ -89,6 +89,7 @@ def plot_simple_sync_bokeh(
     shift_range: int = 200,
     show_led: bool = True,
     to_browser: bool = True,
+    in_ms: bool = False,
 ):
     """Open the slider-based shift-correction Bokeh plot.
 
@@ -96,6 +97,9 @@ def plot_simple_sync_bokeh(
     JS sliders that index-shift the traces in place. Used in Stage 1.8 of
     the synchronization pipeline (and by the Preprocessing GUI's
     "Open shift plot" button).
+
+    With ``in_ms=True`` the sliders move the traces in time, in ms (positive is
+    later), as ``frame_times.shift_eye_df_by_ms`` does, instead of by index.
 
     Parameters mirror the notebook implementation; see
     ``block_synchronization.ipynb`` Cell 1 for the original.
@@ -222,6 +226,21 @@ def plot_simple_sync_bokeh(
         re.change.emit();
         """,
     )
+    if in_ms:
+        for src in (src_le, src_re):
+            src.data["x0"] = list(src.data["x"])
+        for s, eye in ((sL, "Left"), (sR, "Right")):
+            s.title, s.start, s.end = f"Move {eye.lower()} eye (ms, positive is later)", -500, 500
+        cb = CustomJS(
+            args=dict(le=src_le, re=src_re),
+            code="""
+            for (const [src, s] of [[le, sL_slider], [re, sR_slider]]) {
+                const x0 = src.data['x0'];
+                src.data['x'] = x0.map(v => v + s.value / 1000);
+                src.change.emit();
+            }
+            """,
+        )
     cb.args["sL_slider"] = sL
     cb.args["sR_slider"] = sR
     sL.js_on_change("value", cb)

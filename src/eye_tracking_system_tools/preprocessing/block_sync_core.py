@@ -1094,9 +1094,13 @@ def build_final_sync_df_merge_nearest(
         if verbose: print(f"[INFO] Pre-shifting RIGHT by {pre_shift_right} ticks (slider semantics).")
         df_right = _shift_eye_df_by_index(df_right, pre_shift_right)
 
-    # 3) Map Arena frames to the grid (nearest-with-tolerance)
-    a_times  = arena['Arena_TTL'].to_numpy(dtype=np.int64)
-    a_frames = arena['Arena_TTL_frame'].to_numpy(dtype=np.int64)
+    # 3) Map Arena frames to the grid (nearest-with-tolerance), at the middle of each picture
+    from eye_tracking_system_tools.preprocessing.arena_times import arena_times
+    pictures, arena_report = arena_times(block)
+    if arena_report["status"] == "not corrected":
+        print(f"[WARN] Arena pictures keep the start of their signals: {arena_report['why']}")
+    a_times  = pictures['oe_sample'].to_numpy(dtype=np.int64)
+    a_frames = pictures['frame'].to_numpy(dtype=np.int64)
     idxA = _nearest_with_tol(a_times, grid, tol)
     arena_frame = np.full(grid.shape, np.nan, dtype=float)
     okA = idxA >= 0

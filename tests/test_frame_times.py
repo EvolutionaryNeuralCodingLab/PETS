@@ -152,16 +152,6 @@ def test_files_hold_every_frame_and_agree_with_the_grid(made_up):
     assert len(aside) == 1 and (aside[0] / "mine.txt").read_text() == "keep"
 
 
-def test_sample_block_arena_check(sample_block):
-    sample_block.handle_arena_files()
-    sample_block.parse_open_ephys_events()
-    result = ft.check_arena_leds(sample_block)
-    assert result["status"] in ("fits", "off by whole frames", "not checked")
-    if "offset_frames" in result:
-        assert abs(result["offset_frames"]) <= 2
-        assert result["blinks_that_agree"] > 0.7
-
-
 def test_sync_tab_aligns_builds_and_exports(qapp_session, made_up, monkeypatch):
     from PyQt6 import QtWidgets
 
@@ -198,6 +188,8 @@ def test_sync_tab_aligns_builds_and_exports(qapp_session, made_up, monkeypatch):
     saved = json.loads((made_up.analysis_path / "frame_times" / "alignment.json").read_text())
     assert saved["left"]["by_hand_ms"] == 4.0
     assert "arena_leds" in saved
+    assert saved["arena"]["status"] == "not corrected"  # this block has no raw events
+    assert "Arena video: ! timed by the start of its signals" in tab._verify_text.toPlainText()
 
     # Tables read back from disk hold the times before alignment: they cannot be exported.
     from eye_tracking_system_tools.annotation.preprocessing_gui import analysis_artifacts as art

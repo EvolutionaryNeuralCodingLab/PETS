@@ -11,7 +11,8 @@ after the frame is complete. For each eye this module
    taken at the pupil's row,
 4. subtracts it, in milliseconds.
 
-``write_frame_times`` saves one table per video source in ``analysis/frame_times/``.
+``write_frame_times`` saves one table per video source in ``analysis/frame_times/``. The arena
+pictures' times come from ``arena_times.py``.
 
 What it assumes: both clocks run steadily, and the light goes off together with its signal.
 """
@@ -27,6 +28,7 @@ import cv2
 import numpy as np
 import pandas as pd
 
+from eye_tracking_system_tools.preprocessing.arena_times import arena_times
 from eye_tracking_system_tools.preprocessing.block_sync_core import (
     _get_fs,
     _read_eye_internal_seconds,
@@ -284,16 +286,6 @@ def add_note(report: dict | None, eye: str, note: str) -> dict | None:
     return out
 
 
-def describe_arena(r: dict) -> str:
-    if "blinks_seen" not in r or "offset_ms" not in r:
-        return f"Arena video: not checked ({r.get('why', 'unknown')})."
-    seen = f"{r['blinks_seen']} of {r['blinks']} LED blinks seen, {r['offset_ms']:g} ms"
-    if r["offset_frames"] == 0:
-        return f"Arena video: its frame numbers fit Open Ephys ({seen})."
-    return (f"Arena video: ! its frame numbers are off by {r['offset_frames']:+d} frame(s) "
-            f"({seen}). Reported only, nothing was changed.")
-
-
 def describe_alignment(report: dict | None) -> str:
     """The report in a few plain lines."""
     if not report:
@@ -311,82 +303,7 @@ def describe_alignment(report: dict | None) -> str:
     return "\n".join(lines)
 
 
-# ------------------------------------------------------------------ the arena video
-
-def check_arena_leds(block, sat: int = 250) -> dict:
-    """Do the arena video's frame numbers fit Open Ephys? Read from the head LEDs in the top camera.
-
-    Around each blink, counts the very bright pixels that are not always bright (the rim and
-    fixed lights are). Reports the offset; changes nothing.
-    """
-    top = [Path(v) for v in (block.arena_videos or []) if Path(v).name.lower().startswith("top")]
-    arena = arena_frames(block)
-    if not top or len(arena) < 100:
-        return {"status": "not checked", "why": "no top camera video or no arena signals"}
-    cap = cv2.VideoCapture(str(top[0]))
-    try:
-        n_video = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
-        fs = _get_fs(block)
-        off, on = led_blink_windows_from_oe_events(block.oe_events, fs)
-        n = min(len(off), len(on))
-        mids = (off[:n] + on[:n]) / 2 * 1000 / fs
-        ms, frame = arena["ms_axis"].to_numpy(), arena["frame"].to_numpy()
-
-        def grey(i=None):
-            if i is not None:
-                cap.set(cv2.CAP_PROP_POS_FRAMES, int(i))
-            ok, img = cap.read()
-            return img[:, :, 0] if ok else None
-
-        edge = min(500, n_video // 10)
-        samples = [g for g in map(grey, np.linspace(edge, n_video - edge - 1, 40)) if g is not None]
-        fixed = np.mean([g >= sat for g in samples], axis=0) > 0.5
-        keep = cv2.dilate(fixed.astype(np.uint8), np.ones((7, 7), np.uint8)) == 0
-        late, reach = [], 8
-        for mid in mids:
-            c = int(np.searchsorted(ms, mid))
-            if c < reach or c + reach >= len(ms) or frame[c] + reach >= n_video:
-                continue
-            first = grey(frame[c] - reach)
-            pics = [first, *(grey() for _ in range(2 * reach))]
-            if any(p is None for p in pics):
-                continue
-            lit = np.array([np.count_nonzero(p[keep] >= sat) for p in pics], float)
-            usual = np.median(lit)
-            loss = 1 - lit / usual if usual >= 30 else np.zeros_like(lit)
-            if loss.max() < 0.6:  # the head hides the LEDs
-                continue
-            dark = np.abs(np.arange(len(lit)) - int(np.argmax(loss))) <= 2
-            loss = np.where(dark & (loss > 0.25), loss, 0)
-            t = ms[c - reach: c + reach + 1]
-            late.append((loss * t).sum() / loss.sum() - mid)
-    finally:
-        cap.release()
-    out = {"video": top[0].name, "video_frames": n_video, "signals": int(len(arena)),
-           "blinks": int(len(mids)), "blinks_seen": int(len(late))}
-    if len(late) < MIN_BLINKS:
-        return {"status": "not checked", "why": "the LEDs are visible in too few blinks", **out}
-    step = float(np.median(np.diff(ms)))
-    offset = float(np.median(late))
-    # Exposure alone puts the picture a few ms from its signal, so ask for clearly more than half.
-    frames_off = int(round(offset / step)) if abs(offset) > 0.75 * step else 0
-    agree = float(np.mean(np.abs(np.array(late) - offset) < step / 2))
-    return {"status": "fits" if frames_off == 0 else "off by whole frames", **out,
-            "offset_ms": round(offset, 1), "offset_frames": frames_off,
-            "blinks_that_agree": round(agree, 2)}
-
-
 # ------------------------------------------------------------------ the files
-
-def arena_frames(block) -> pd.DataFrame:
-    """Every numbered arena frame with the time of its own signal."""
-    fs = _get_fs(block)
-    a = block.oe_events[["Arena_TTL", "Arena_TTL_frame"]].dropna().astype(np.int64)
-    a = a.sort_values("Arena_TTL")
-    return pd.DataFrame({"frame": a["Arena_TTL_frame"].to_numpy(),
-                         "oe_sample": a["Arena_TTL"].to_numpy(),
-                         "ms_axis": a["Arena_TTL"].to_numpy() * 1000 / fs})
-
 
 def eye_frames(df: pd.DataFrame, fs: float) -> pd.DataFrame:
     """Every video frame of one eye with its Open Ephys time and brightness."""
@@ -400,9 +317,10 @@ def eye_frames(df: pd.DataFrame, fs: float) -> pd.DataFrame:
 def write_frame_times(block, df_left, df_right, report: dict | None) -> Path:
     """Save ``analysis/frame_times/``. An earlier folder is moved aside, never overwritten."""
     fs = _get_fs(block)
+    arena, arena_report = arena_times(block)
     tables = {"left_eye_frames.csv": eye_frames(df_left, fs),
               "right_eye_frames.csv": eye_frames(df_right, fs),
-              "arena_frames.csv": arena_frames(block)}
+              "arena_frames.csv": arena}
     folder = Path(block.analysis_path) / FOLDER
     if folder.exists():
         stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -416,6 +334,7 @@ def write_frame_times(block, df_left, df_right, report: dict | None) -> Path:
     for name, table in tables.items():
         table.to_csv(folder / name, index=False)
     content = dict(report) if report else {"status": "alignment not recorded"}
+    content["arena"] = arena_report
     (folder / "alignment.json").write_text(json.dumps(content, indent=2))
     return folder
 

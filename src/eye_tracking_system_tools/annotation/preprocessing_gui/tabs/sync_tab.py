@@ -58,6 +58,11 @@ from eye_tracking_system_tools.preprocessing.noise_epochs import (
     list_categories,
     read_noise_epochs,
 )
+from eye_tracking_system_tools.preprocessing.arena_times import (
+    arena_times,
+    check_arena_leds,
+    describe_arena,
+)
 from eye_tracking_system_tools.preprocessing.block_sync_core import (
     drop_pandas_index_artifact_columns,
     load_eye_tracking_df_csv,
@@ -66,9 +71,7 @@ from eye_tracking_system_tools.preprocessing.frame_times import (
     add_by_hand,
     add_note,
     align_eyes,
-    check_arena_leds,
     describe_alignment,
-    describe_arena,
     shift_eye_df_by_ms,
     write_frame_times,
 )
@@ -1197,13 +1200,15 @@ class SyncTab(BaseTab):
             self._require_aligned()
             export_final_sync_df(b, self._state.final_sync_df, overwrite=True)
             report = dict(self._state.alignment)
+            arena, arena_report = arena_times(b)
             try:
-                report["arena_leds"] = check_arena_leds(b)
+                report["arena_leds"] = check_arena_leds(b, arena)
             except Exception as e:  # the check is extra: never lose the export for it
                 report["arena_leds"] = {"status": "not checked", "why": str(e)}
             folder = write_frame_times(b, df_l, df_r, report)
             self._verify_text.appendPlainText(
-                f"Every frame's own time: {folder}\n{describe_arena(report['arena_leds'])}"
+                f"Every frame's own time: {folder}\n"
+                f"{describe_arena(arena_report, report['arena_leds'])}"
             )
         self._run_guarded(_do, "Exported the final sync and frame-time files.")
 

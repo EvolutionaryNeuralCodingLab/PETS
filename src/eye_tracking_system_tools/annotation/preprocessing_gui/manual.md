@@ -81,7 +81,7 @@ Lines up the eye cameras, the arena camera and the Open Ephys recording on one t
 
 - **Build final sync df** → **Verify final df** (match percentages) → **Export final_sync_df.csv**.
 - The export also writes `analysis/frame_times/`: every frame of each eye video and of the arena video with its own Open Ephys time, and `alignment.json` with how the eyes were aligned. An earlier folder is moved aside.
-- It also checks the arena video against the LEDs seen by the top camera, and says if its frame numbers are off.
+- The box also says how the arena pictures were timed (the end of each camera pulse plus half the exposure) and whether that fits the LED blinks seen by the top camera. Lines with **!** need your attention: look at them before using arena times.
 
 **5. DLC + jitter + finalize**
 

@@ -925,7 +925,8 @@ class BlockSync:
                         )
 
                     # arena_start_stop is used later only for frame-zero alignment; mimic the original structure
-                    arena_start_stop = np.array([arena_start_index], dtype=int)
+                    # The numbering below starts one after this entry (the last signal before the start).
+                    arena_start_stop = np.array([arena_start_index - 1], dtype=int)
 
                     print(f"[manual] arena first frame timestamp: {arena_start_timestamp}")
                     print(f"[manual] arena end frame timestamp: {arena_end_timestamp}")

@@ -46,11 +46,13 @@ Press **F1** (Help → Manual) inside the GUI for a short manual, opened at the 
 | `final_sync_df.csv` | tick of a 60 Hz grid | viewing, comparing the two eyes, all later tabs |
 | `frame_times/left_eye_frames.csv`, `right_eye_frames.csv` | frame of that eye video | exact times: `frame`, `oe_sample`, `ms_axis`, `brightness` |
 | `frame_times/arena_frames.csv` | frame of the arena videos | exact times: `frame`, `oe_sample`, `ms_axis` |
-| `frame_times/alignment.json` | | how each eye was aligned, and the arena check |
+| `frame_times/alignment.json` | | how each eye was aligned, how the arena pictures were timed, and their check |
 
 The eye cameras run at about 62.5 frames per second, so the 60 Hz grid skips about 4% of their frames and rounds the others by up to 8 ms. The frame-time files hold every frame.
 
 An eye picture reaches Open Ephys about 28 ms after it was taken. **Build simple sync** measures this delay from the LED blinks and removes it (`preprocessing/frame_times.py`). It assumes that the light goes off together with its signal. A block with fewer than 5 usable blinks gets the usual 28 ms, and `alignment.json` says so.
+
+An arena picture is taken after its signal starts: the cameras open the shutter when the pulse ends (about 12 ms later) and keep it open for the exposure in `arena_videos/config.yaml`. PETS gives each picture the middle of that time, in `arena_frames.csv` and in the `Arena_frame` column of the grid (`preprocessing/arena_times.py`). The gaps between the pictures, matched to the gaps between the pulses, show which pulse made the first picture; the clocks of the two computers need not agree. The times are those of the top camera; a camera with another exposure differs by half the difference. At export the head LEDs check the result, and `alignment.json` records both.
 
 ## Block folder layout
 
